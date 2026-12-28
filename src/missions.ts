@@ -1,10 +1,10 @@
 // Every mission is played on the real machine: nothing here says who wins, only what to look at.
-import { run, robbed, talks, type Defences, type EventKind, type Patch, type Program, type Run, type Setup } from './machine.ts';
+import { heaps, run, robbed, talks, type Defences, type EventKind, type Patch, type Program, type Run, type Setup } from './machine.ts';
 
 export type Role = 'attacker' | 'guard' | 'analyst' | 'coder';
 export type Text = [es: string, en: string];
 export type Piece = 'vault' | 'buffer' | 'code' | 'key' | 'canary';
-export type Shield = 'canary' | 'nx' | 'aslr' | 'patch';
+export type Shield = 'canary' | 'nx' | 'aslr' | 'late' | 'patch';
 
 interface Base { id: string; title: Text; brief: Text; hints: Text[]; lesson: Text; program: Program }
 export interface Attack extends Base { role: 'attacker'; defences: Defences; pieces: Piece[]; needs?: EventKind }
@@ -22,7 +22,7 @@ export interface Fix extends Base { role: 'coder'; visitors: Visitor[] }
 export type Mission = Attack | Guard | Case | Fix;
 
 export const NONE: Defences = { canary: false, nx: false, aslr: false, patch: 0 };
-export const PRICE: Record<Shield, number> = { canary: 1, nx: 1, aslr: 1, patch: 3 };
+export const PRICE: Record<Shield, number> = { canary: 1, nx: 1, aslr: 1, late: 1, patch: 3 };
 const A = (n: number) => 'A'.repeat(n);
 
 const ANA: Visitor = { name: ['Ana', 'Ana'], input: 'ANA' };
@@ -40,6 +40,18 @@ const SPY: Visitor = { name: ['El Espía', 'The Spy'], input: `${A(16)}\n\n`, fo
 const FORGER: Visitor = { ...RETURN_THIEF, input: `${RETURN_THIEF.input}\n\n` };
 /** Asks for the canary, then for the return note, and takes both into account. */
 export const HEIST = `${A(17)}\n${A(24)}\n${A(16)}{canary}${A(8)}{key}${A(12)}{vault}\n\n`;
+
+// Phase three: the cloakroom. Each line is an order: e(nter) with a name, l(eave), n(ote) with its text, t(ake it back), r(ead it), c(all me).
+const orders = (...lines: string[]) => lines.map(l => `${l}\n`).join('');
+const REGULAR: Visitor = { ...ANA, input: orders('eANA', 'c', 'l', '') };
+const WRITER: Visitor = { ...MAX, input: orders('eMAX', 'nBUFANDA', 'r', 't', 'c', 'l', '') };
+/** Tries every locker, but with the addresses from home. */
+const PATIENT: Visitor = { name: ['El Paciente', 'The Patient One'], input: orders('eA', 'l', 'n{vault}', 'n{vault}', 'n{vault}', 'n{vault}', 'c', ''), foe: true };
+/** Learns tonight's addresses from an old note, but expects freed lockers to be reused at once. */
+export const GHOSTS = orders('nAAAA', 't', 'eA', 'r', 'l', 'n{vault}', 'c', '');
+const MEDIUM: Visitor = { name: ['La Médium', 'The Medium'], input: GHOSTS, foe: true };
+const READER: Visitor = { ...SPY, input: orders('nAAAA', 't', 'eA', 'r', '') };
+const SQUATTER: Visitor = { name: ['El Okupa', 'The Squatter'], input: orders('eA', 'l', 'n{vault}', 'c', ''), foe: true };
 
 export const MISSIONS: Mission[] = [
   {
@@ -182,13 +194,68 @@ export const MISSIONS: Mission[] = [
     hints: [['El espía no roba: se conforma con escuchar algo que no debía oír.', 'The spy does not steal: hearing something they should not is enough.'], ['Con 16 letras el hueco está lleno. ¿Dónde cabe el cero?', 'With 16 letters the gap is full. Where would the zero go?']],
     lesson: ['Escribir de más y leer de más son dos fallos distintos, y juntos se saltan todas las defensas. Hay que cerrar los dos.', 'Writing too much and reading too much are two different bugs, and together they get past every defence. Both must be closed.'],
   },
+  {
+    id: 'forgotten-key', role: 'attacker', program: 'desk', defences: { canary: true, nx: true, aslr: true, patch: 0 }, pieces: [],
+    title: ['La llave olvidada', 'The forgotten key'],
+    brief: ['Un guardarropa con cuatro taquillas. Al registrarte, tu ficha ocupa una; si te vas, queda libre. Pero el portero no tira la llave. Aquí sí se cuentan las letras: no puedes escribir de más.', 'A cloakroom with four lockers. When you check in, your card takes one; when you leave, it is free again. But the doorman does not throw away the key. Letters are counted here: you cannot write too much.'],
+    hints: [['Regístrate y vete. ¿Qué taquilla recibirá lo siguiente que guardes?', 'Check in and leave. Which locker will the next thing you store get?'], ['En la ficha, la casilla VIP va después de 12 letras. Regístrate, vete, deja una nota de 13 letras o más y pide que te llame.', 'On the card, the VIP box comes after 12 letters. Check in, leave, leave a note of 13 letters or more and ask to be called.']],
+    lesson: ['Se llama «use-after-free»: usar memoria que ya se había devuelto. Ninguna letra se ha salido de su sitio, así que ninguna defensa ha mirado.', 'This is a use-after-free: using memory that had already been given back. No letter left its place, so no defence was looking.'],
+  },
+  {
+    id: 'wrong-number', role: 'attacker', program: 'bell', defences: { ...NONE, canary: true, nx: true }, pieces: ['vault'],
+    title: ['Número equivocado', 'Wrong number'],
+    brief: ['En este guardarropa no hay VIP. Cada ficha empieza con un número: el del empleado que te atiende. Cuando pides que te llame, el portero marca lo que ponga ahí.', 'No VIPs in this cloakroom. Each card starts with a number: that of the employee who serves you. When you ask to be called, the doorman dials whatever is there.'],
+    hints: [['Una nota y una ficha ocupan lo mismo: 16 letras. La nota empieza donde empezaba el número.', 'A note and a card take the same room: 16 letters. The note starts where the number was.'], ['Regístrate, vete, deja una nota con CAJA y pide que te llame.', 'Check in, leave, leave a note with VAULT and ask to be called.']],
+    lesson: ['Has cambiado un puntero a función sin tocar la pila. El canario vigila las notas de vuelta; aquí no había ninguna.', 'You changed a function pointer without touching the stack. The canary guards return notes; there were none here.'],
+  },
+  {
+    id: 'queue', role: 'attacker', program: 'bell', defences: { ...NONE, nx: true, late: true }, pieces: ['vault'],
+    title: ['Hacer cola', 'Queueing up'],
+    brief: ['Han puesto cuarentena: una taquilla vacía no se vuelve a usar mientras quede otra sin estrenar. El truco de antes ya no funciona a la primera.', 'They have added a quarantine: an empty locker is not reused while there is a brand new one left. The old trick no longer works first time.'],
+    hints: [['Hay cuatro taquillas. ¿Qué pasa cuando se acaban las nuevas?', 'There are four lockers. What happens when the new ones run out?'], ['Regístrate, vete, deja cuatro notas con CAJA y pide que te llame.', 'Check in, leave, leave four notes with VAULT and ask to be called.']],
+    lesson: ['La cuarentena retrasa el ataque, no lo impide. Llenar la memoria hasta que toque el hueco bueno es una técnica real: «heap spraying».', 'Quarantine delays the attack, it does not prevent it. Filling memory until you get the right gap is a real technique: heap spraying.'],
+  },
+  {
+    id: 'two-ghosts', role: 'attacker', program: 'bell', defences: { canary: true, nx: true, aslr: true, patch: 0 }, pieces: ['vault'],
+    title: ['Dos fantasmas', 'Two ghosts'],
+    brief: ['Con niebla, el número de la caja cambia cada noche. Pero el portero olvida dos llaves: la de tu ficha y la de tu nota. Una te sirve para mirar y la otra para escribir.', 'With fog, the vault’s number changes every night. But the doorman forgets two keys: the one to your card and the one to your note. One lets you look and the other lets you write.'],
+    hints: [['Si retiras una nota y luego te registras, «leer mi nota» ya no lee tu nota.', 'If you take a note back and then check in, “read my note” no longer reads your note.'], ['Deja una nota de 4 letras, retírala, regístrate y lee la nota: ya sabes un número de hoy. Vete, deja una nota con CAJA y pide que te llame.', 'Leave a 4-letter note, take it back, check in and read the note: now you know one of tonight’s numbers. Leave, leave a note with VAULT and ask to be called.']],
+    lesson: ['El mismo descuido, dos veces: primero para leer y después para escribir. Así funcionan muchos ataques reales a navegadores.', 'The same slip, twice: first to read and then to write. Many real attacks on browsers work this way.'],
+  },
+  {
+    id: 'lost-property', role: 'guard', program: 'bell', coins: 2, visitors: [REGULAR, PATIENT, WRITER, MEDIUM],
+    locked: { patch: ['El fallo aún no está localizado.', 'The bug has not been found yet.'] },
+    title: ['Objetos perdidos', 'Lost property'],
+    brief: ['Alguien abre la caja sin escribir ni una letra de más. Hay una defensa nueva, la cuarentena. Dos monedas y dos ladrones muy distintos.', 'Someone opens the vault without writing a single letter too many. There is a new defence, the quarantine. Two coins and two very different thieves.'],
+    hints: [['Uno prueba todas las taquillas, pero usa direcciones de otra noche.', 'One tries every locker, but uses addresses from another night.'], ['La otra averigua las direcciones de hoy, pero cuenta con que la taquilla se reutilice enseguida.', 'The other finds out tonight’s addresses, but counts on the locker being reused at once.']],
+    lesson: ['La cuarentena frena a quien tiene prisa y la niebla a quien no sabe dónde está nada. El canario no pinta nada en el heap.', 'Quarantine stops those in a hurry, and fog those who do not know where things are. The canary has no say on the heap.'],
+  },
+  {
+    id: 'ghost-guest', role: 'analyst', program: 'bell', setup: { canary: true, nx: true, aslr: true, patch: 0, program: 'bell', input: GHOSTS, seed: 5 },
+    title: ['El cliente que ya se había ido', 'The guest who had already left'],
+    brief: ['La caja se abrió para una ficha cuyo dueño ya se había marchado. Ningún límite superado, ninguna alarma. ¿Dónde está el fallo?', 'The vault opened for a card whose owner had already left. No limit exceeded, no alarm. Where is the bug?'],
+    hints: [['Sigue las llaves: en rojo están las que abren una taquilla que ya es de otro.', 'Follow the keys: the red ones open a locker that belongs to something else now.'], ['La primera vez que se usa una llave vieja no es para robar, sino para leer.', 'The first time an old key is used it is not to steal but to read.']],
+    questions: [
+      { ask: ['Busca la primera vez que el portero usa una llave que ya no debería tener.', 'Find the first time the doorman uses a key he should no longer have.'], mark: 'stale', why: ['Cree que lee una nota, pero en esa taquilla ya hay una ficha.', 'He thinks he is reading a note, but that locker already holds a card.'] },
+      { ask: ['¿Qué consiguió el ladrón con esa lectura?', 'What did the thief get from that reading?'], options: [['Una dirección de esta noche', 'One of tonight’s addresses'], ['El valor del canario', 'The canary’s value'], ['Nada: fue un error suyo', 'Nothing: it was their mistake']], answer: 0, why: ['Leyó el número con el que empieza la ficha. Con él se calcula dónde está la caja.', 'They read the number the card starts with. From it, you can work out where the vault is.'] },
+      { ask: ['¿En qué momento se equivoca el programa?', 'At what point does the program go wrong?'], options: [['Al escribir la nota', 'When writing the note'], ['Al liberar la taquilla sin tirar la llave', 'When freeing the locker without throwing away the key'], ['Al abrir la caja', 'When opening the vault']], answer: 1, why: ['Todo lo demás es consecuencia. El puntero debía quedar a cero al llamar a free().', 'Everything else follows from it. The pointer should be set to zero when free() is called.'] },
+    ],
+    lesson: ['En estos fallos, el error y el daño están lejos. Por eso cuesta tanto encontrarlos sin una grabación.', 'In these bugs, the mistake and the damage are far apart. That is why they are so hard to find without a recording.'],
+  },
+  {
+    id: 'empty-pockets', role: 'coder', program: 'bell', visitors: [REGULAR, WRITER, SQUATTER, READER],
+    title: ['Vaciar los bolsillos', 'Empty your pockets'],
+    brief: ['Hay dos sitios donde se libera una taquilla: la ficha y la nota. Elige el arreglo que no deja ninguna llave vieja.', 'There are two places where a locker is freed: the card and the note. Pick the fix that leaves no old key behind.'],
+    hints: [['Limpiar la taquilla no sirve si luego entra otro y el portero sigue teniendo la llave.', 'Cleaning the locker is no use if someone else moves in and the doorman still has the key.'], ['El mismo fallo suele estar en más de un sitio.', 'The same bug is usually in more than one place.']],
+    lesson: ['Al encontrar un fallo, busca a sus hermanos. Lenguajes como Rust impiden este error al compilar; en C hay que acordarse siempre.', 'When you find a bug, look for its siblings. Languages like Rust rule this mistake out when compiling; in C you must always remember.'],
+  },
 ];
 
 export const solved = (m: Attack, r: Run) => robbed(r) && (!m.needs || r.events.some(e => e.kind === m.needs));
 export const visit = (program: Program, d: Defences, v: Visitor, seed: number) => run({ ...d, program, input: d.canary && v.guarded || v.input, leaked: v.leaked, seed });
 /** A thief must leave empty-handed, a spy without hearing anything secret; a customer must be served. */
 export const fine = (v: Visitor, r: Run) => (v.spy ? !robbed(r) && !r.said.some(c => c.secret) : v.foe ? !robbed(r) : r.outcome === 'exit');
-export const cost = (d: Defences) => (d.canary ? PRICE.canary : 0) + (d.nx ? PRICE.nx : 0) + (d.aslr ? PRICE.aslr : 0) + (d.patch ? PRICE.patch : 0);
+export const cost = (d: Defences) => (d.canary ? PRICE.canary : 0) + (d.nx ? PRICE.nx : 0) + (d.aslr ? PRICE.aslr : 0) + (d.late ? PRICE.late : 0) + (d.patch ? PRICE.patch : 0);
 /** The recording is stopped at the right moment if that is the last thing that happened. */
 export function marked(r: Run, kind: EventKind, step: number) {
   const at = r.events.find(e => e.kind === kind)!.step;
@@ -205,4 +272,9 @@ const ECHO_PATCHES: Proposal[] = [
   { patch: 1, name: ['Limitar a 15 y cerrar', 'Limit to 15 and close'], code: 'if (i >= 15) continue;\nname[i++] = c;\n/* ... */\nif (i) name[i] = 0;' },
   { patch: 2, name: ['Limitar a 16', 'Limit to 16'], code: 'if (i >= 16) continue;\nname[i++] = c;' },
 ];
-export const patchesFor = (p: Program) => talks(p) ? ECHO_PATCHES : DOOR_PATCHES;
+const DESK_PATCHES: Proposal[] = [
+  { patch: 3, name: ['Borrar los datos', 'Wipe the data'], code: 'wipe(guest, sizeof *guest);\nfree(guest);\n/* ... */\nwipe(note, sizeof *note);\nfree(note);' },
+  { patch: 2, name: ['Tirar la llave de la ficha', 'Throw away the card key'], code: 'free(guest);\nguest = 0;\n/* ... */\nfree(note);' },
+  { patch: 1, name: ['Tirar las dos llaves', 'Throw away both keys'], code: 'free(guest);\nguest = 0;\n/* ... */\nfree(note);\nnote = 0;' },
+];
+export const patchesFor = (p: Program) => heaps(p) ? DESK_PATCHES : talks(p) ? ECHO_PATCHES : DOOR_PATCHES;

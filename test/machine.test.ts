@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { disasm } from '../src/disasm.ts';
-import { answer, build, consumed, encode, letterAt, load, output, run, seek, turns, where, type Setup } from '../src/machine.ts';
-import { HEIST, NONE } from '../src/missions.ts';
+import { answer, build, consumed, encode, letterAt, load, lockers, output, run, seek, turns, where, type Setup } from '../src/machine.ts';
+import { GHOSTS, HEIST, NONE } from '../src/missions.ts';
 
 await load(readFileSync(new URL('../src/core.wasm', import.meta.url)));
 const go = (s: Partial<Setup>) => run({ ...NONE, program: 'door', input: '', ...s });
@@ -81,7 +81,7 @@ test('the letter is encoded byte by byte', () => {
 
 test('all the compiled code can be shown as assembly', () => {
   for (const canary of [false, true]) {
-    const b = build({ program: canary ? 'safe' : 'vip', canary, patch: 0 }), view = new DataView(b.text.buffer);
+    const b = build({ program: canary ? 'bell' : 'vip', canary, patch: 0 }), view = new DataView(b.text.buffer);
     for (let i = 0; i < b.text.length; i += 4) assert.notEqual(disasm(view.getInt32(i, true), i), '???', `at ${i}`);
   }
   assert.equal(disasm(0x3e800893, 0), 'li a7, 1000');
@@ -142,4 +142,40 @@ test('the chain needs every link, and works on any night', () => {
   assert.deepEqual(go({ program: 'safe', ...ALL, input: HEIST }).events.map(e => e.secret ? `${e.kind} ${e.secret}` : e.kind).filter(k => k !== 'write'), [
     'start', 'enter', 'overflow', 'canary', 'echo', 'leak canary', 'ask', 'overflow', 'canary', 'saved', 'echo', 'leak saved', 'leak return',
     'ask', 'overflow', 'forged', 'saved', 'return', 'echo', 'ask', 'greet', 'hijack', 'key', 'chain', 'vault']);
+});
+
+const orders = (...lines: string[]) => lines.map(l => `${l}\n`).join('');
+
+test('the cloakroom serves ordinary guests in every version and on any night', () => {
+  for (const program of ['desk', 'bell'] as const) for (const patch of [0, 1, 2, 3] as const) for (const late of [false, true]) for (const aslr of [false, true]) for (const seed of [1, 2, 3]) {
+    const r = go({ program, patch, late, aslr, seed, nx: true, input: orders('eANA', 'nSCARF', 'r', 'c', 't', 'l', '') });
+    assert.equal(r.outcome, 'exit');
+    assert.equal(output(r, r.steps), 'SCARFGood evening, ANA. Good night!');
+    assert.ok(r.said.every(c => !c.secret) && !r.events.some(e => ['stale', 'reuse', 'double'].includes(e.kind)));
+  }
+});
+
+test('a forgotten key is a problem only when the locker changes hands', () => {
+  const squat = orders('eA', 'l', 'n{vault}', 'c'), kinds = (r: ReturnType<typeof go>) => r.events.map(e => e.kind).filter(k => k !== 'write' && k !== 'ask');
+  assert.deepEqual(kinds(go({ program: 'bell', nx: true, input: squat })), ['start', 'enter', 'alloc', 'free', 'dangling', 'reuse', 'stale', 'hijack', 'vault']);
+  const table: [string, Partial<Setup>, string][] = [
+    [squat, { nx: true, canary: true }, 'vault'], [squat, { patch: 1 }, 'waiting'], [squat, { patch: 3 }, 'vault'], [squat, { late: true }, 'badjump'], [squat, { aslr: true }, 'badjump'],
+    [orders('eA', 'l', 'n{vault}', 'n{vault}', 'n{vault}', 'n{vault}', 'c'), { late: true }, 'vault'],
+    [orders('eA', 'l', 'n{buffer}{code}', 'c'), {}, 'vault'], [orders('eA', 'l', 'n{buffer}{code}', 'c'), { nx: true }, 'noexec'],
+    // Freed twice, handed out twice: throwing away only one of the keys is not enough.
+    [orders('nA', 't', 't', 'eA', 'n{vault}', 'c'), { patch: 2 }, 'vault'], [orders('nA', 't', 't', 'eA', 'n{vault}', 'c'), { patch: 1 }, 'waiting'],
+    [GHOSTS, { nx: true, aslr: true }, 'vault'], [GHOSTS, { aslr: true, late: true }, 'badjump'], [GHOSTS, { patch: 1 }, 'exit'],
+  ];
+  for (const [input, s, want] of table) assert.equal(go({ program: 'bell', input, ...s }).outcome, want, JSON.stringify([input, s]));
+});
+
+test('one address read through the old key places the whole program', () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const r = go({ program: 'bell', nx: true, aslr: true, seed, input: orders('nAAAA', 't', 'eA', 'r') });
+    assert.ok(r.known.sure.code && !r.knownAt(turns(r)[3]).sure.code);
+    assert.equal(r.known.vault, r.base + r.symbols.open_vault);
+    assert.deepEqual(lockers(r, r.steps, seek(r.steps))[0], { addr: r.base + r.symbols.heap, owner: 'guest', keys: ['guest', 'note'] });
+    assert.equal(go({ program: 'bell', nx: true, aslr: true, seed, input: GHOSTS }).outcome, 'vault', `seed ${seed}`);
+  }
+  assert.ok(!go({ program: 'bell', aslr: true, input: orders('nAAAA', 'r') }).known.sure.code);
 });

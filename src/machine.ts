@@ -3,21 +3,23 @@
 import programs from './programs.json' with { type: 'json' };
 
 /** `echo` and `safe` talk: they read several letters and repeat each one aloud. `safe` also needs its key turned first. */
-export type Program = 'door' | 'vip' | 'echo' | 'safe';
-export const talks = (p: Program) => p === 'echo' || p === 'safe';
-/** 0 as written, 1 stops at 15 letters, 2 stops at 63, 3 checks after copying. */
+export type Program = 'door' | 'vip' | 'echo' | 'safe' | 'desk' | 'bell';
+/** The cloakroom: the action is on the heap. The first character of each letter is an order. In `bell` the card keeps a function pointer; in `desk`, whether the guest is a VIP. */
+export const heaps = (p: Program) => p === 'desk' || p === 'bell';
+export const talks = (p: Program) => p === 'echo' || p === 'safe' || heaps(p);
+/** 0 is the program as written and 1 the good fix. What 2 and 3 do depends on the program: see its C file. */
 export type Patch = 0 | 1 | 2 | 3;
-export interface Defences { canary: boolean; nx: boolean; aslr: boolean; patch: Patch }
+export interface Defences { canary: boolean; nx: boolean; aslr: boolean; patch: Patch; /** Quarantine: freed memory is not reused at once. Only the cloakroom has a heap. */ late?: boolean }
 /** In a program that talks, every letter in `input` ends with a line break, and the last one is still to be written. */
 export interface Setup extends Defences { program: Program; input: string; seed?: number; /** The attacker already knows tonight's addresses. */ leaked?: boolean }
 
 export const OUTCOMES = ['running', 'exit', 'vault', 'alarm', 'badjump', 'noexec', 'badaccess', 'illegal', 'toolong', 'waiting'] as const;
 export type Outcome = (typeof OUTCOMES)[number];
-export type SlotKind = 'name' | 'vip' | 'canary' | 'saved' | 'return' | 'other';
+export type SlotKind = 'name' | 'vip' | 'canary' | 'saved' | 'return' | 'other' | 'locker' | 'guest' | 'note' | 'free';
 export interface Slot { kind: SlotKind; addr: number }
-export type EventKind = 'start' | 'enter' | 'write' | 'overflow' | 'vip' | 'canary' | 'saved' | 'return' | 'greet' | 'hijack' | 'inject' | 'ask' | 'echo' | 'leak' | 'forged' | 'chain' | 'key' | Exclude<Outcome, 'running'>;
+export type EventKind = 'start' | 'enter' | 'write' | 'overflow' | 'vip' | 'canary' | 'saved' | 'return' | 'greet' | 'hijack' | 'inject' | 'ask' | 'echo' | 'leak' | 'forged' | 'chain' | 'key' | 'alloc' | 'reuse' | 'free' | 'double' | 'dangling' | 'stale' | Exclude<Outcome, 'running'>;
 /** `step` is how many instructions have run when it has just happened. */
-export interface Event { step: number; kind: EventKind; /** Byte of the current letter, counting from 1. */ byte?: number; addr?: number; /** What was given away. */ secret?: SlotKind }
+export interface Event { step: number; kind: EventKind; /** Byte of the current letter, or number of the locker, counting from 1. */ byte?: number; addr?: number; /** What was given away, or whose locker it is. */ secret?: SlotKind }
 export interface Symbols { read_name: number; greet: number; open_vault: number; print: number; [name: string]: number }
 
 export interface Run {
@@ -26,7 +28,7 @@ export interface Run {
   slots: Slot[]; events: Event[]; bytes: Uint8Array; symbols: Symbols; /** At the end of the recording, and at any earlier step. */
   known: Known; knownAt: (step: number) => Known; said: Said[];
 }
-export interface Moment { regs: Uint32Array; pc: number; regOrigin: Uint32Array; stack: Uint8Array; origin: Uint16Array }
+export interface Moment { regs: Uint32Array; pc: number; regOrigin: Uint32Array; stack: Uint8Array; origin: Uint16Array; data: Uint8Array; dataOrigin: Uint16Array }
 export interface Addresses { vault: number; buffer: number; /** The end of turn_key(), past its first instructions: a piece that does one job and returns. */ key: number; canary: number }
 /** What the attacker believes, and which parts are true tonight. */
 export interface Known extends Addresses { sure: { canary: boolean; code: boolean; stack: boolean } }
@@ -35,16 +37,17 @@ export interface Said { step: number; byte: number; addr: number; secret: boolea
 
 const FLAG = { STORE: 1 << 8, EXEC: 1 << 9, JUMP: 1 << 10, OUTPUT: 1 << 11, INPUT: 1 << 12 };
 const STACK_SIZE = 0x1000, LIMIT = 40000, BASE = 0x10000, STACK_TOP = 0x7ffff000;
-export const NAME_SIZE = 16, MAX_INPUT = 160, MAX_LETTERS = 8;
+export const NAME_SIZE = 16, MAX_INPUT = 160, LOCKERS = 4, LOCKER = 16;
+export const maxLetters = (p: Program) => heaps(p) ? 12 : 8;
 const files: Record<string, string[]> = Object.fromEntries(Object.entries(programs.sources).map(([name, text]) => [name, text.trimEnd().split('\n')]));
-export const fileOf = (p: Program) => talks(p) ? 'echo.c' : 'door.c';
+export const fileOf = (p: Program) => heaps(p) ? 'desk.c' : talks(p) ? 'echo.c' : 'door.c';
 export const source = (p: Program) => files[fileOf(p)];
 
 interface Core {
   memory: WebAssembly.Memory;
   inbox(len: number): number;
   boot(text: number, data: number, base: number, top: number, nx: number, guardAt: number, guard: number, limit: number): number;
-  outcome(): number; trace(): number; seek(step: number): number; stack_bytes(): number; stack_origins(): number;
+  outcome(): number; trace(): number; seek(step: number): number; stack_bytes(): number; stack_origins(): number; data_bytes(): number; data_origins(): number;
 }
 let core: Core;
 export async function load(wasm: BufferSource) {
@@ -58,7 +61,7 @@ const decode = (b64: string) => Uint8Array.from(atob(b64), c => c.charCodeAt(0))
 interface Build { text: Uint8Array; data: Uint8Array; symbols: Symbols; lines: [number, string, number][] }
 const cache = new Map<string, Build>();
 export function build(s: Pick<Setup, 'program' | 'canary' | 'patch'>): Build {
-  const key = `${s.program}-${s.canary ? 'canary' : 'plain'}-${s.patch}`;
+  const key = `${s.program}-${s.canary && !heaps(s.program) ? 'canary' : 'plain'}-${s.patch}`;
   let b = cache.get(key);
   if (!b) {
     const raw = (programs.builds as unknown as Record<string, { text: string; data: string; symbols: Symbols; lines: Build['lines'] }>)[key];
@@ -92,12 +95,13 @@ function boot(s: Setup, bytes: Uint8Array, base: number, stackTop: number, guard
   const b = build(s), chat = talks(s.program), size = b.text.length + b.data.length + bytes.length + +!chat;
   const box = (at => new Uint8Array(core.memory.buffer, at, size))(core.inbox(size));
   box.set(b.text); box.set(b.data, b.text.length); box.set(bytes, b.text.length + b.data.length); if (!chat) box[size - 1] = 10;
+  if (s.late && heaps(s.program)) box[b.text.length + b.symbols.quarantine - 0x1000] = 1;
   let steps = core.boot(b.text.length, b.data.length, base, stackTop, +s.nx, b.symbols.__stack_chk_guard - 0x1000, guard, LIMIT);
   if (!steps) throw new Error('The program does not fit in the machine');
   let trace = words(core.trace(), steps * 4), outcome = OUTCOMES[core.outcome()];
+  const enter = heaps(s.program) ? trace.findIndex((_, i) => i % 4 === 1 && (trace[i] & FLAG.INPUT) > 0) >> 2 : stepAt(trace, base + b.symbols.read_name);
   // With no letter left to read, a real process would sleep until the next one: the recording stops there.
   if (chat) for (let i = 0; i < steps; i++) if (trace[i * 4 + 1] & FLAG.INPUT && trace[i * 4 + 3] === 0xffffffff) { steps = i; trace = trace.subarray(0, i * 4); outcome = 'waiting'; }
-  const enter = stepAt(trace, base + b.symbols.read_name);
   return { steps, trace, outcome, enter, buffer: seek(enter).regs[10] };
 }
 
@@ -110,6 +114,8 @@ export function seek(step: number): Moment {
     regs: view.subarray(0, 32), pc: view[32], regOrigin: view.subarray(33),
     stack: new Uint8Array(core.memory.buffer, core.stack_bytes(), STACK_SIZE).slice(),
     origin: new Uint16Array(core.memory.buffer, core.stack_origins(), STACK_SIZE).slice(),
+    data: new Uint8Array(core.memory.buffer, core.data_bytes(), 0x1000).slice(),
+    dataOrigin: new Uint16Array(core.memory.buffer, core.data_origins(), 0x1000).slice(),
   };
 }
 
@@ -121,17 +127,19 @@ export function run(setup: Setup): Run {
   const assemble = (bytes: Uint8Array, base: number, stackTop: number, guard: number): Run => {
     const ran = boot(setup, bytes, base, stackTop, guard);
     const r: Run = { setup, ...ran, base, stackTop, guard, slots: [], events: [], said: [], bytes, symbols: at, known: null!, knownAt: null! };
-    r.slots = findSlots(r, ran.enter); findEvents(r, ran.enter);
+    if (heaps(setup.program)) { r.slots = Array.from({ length: LOCKERS * LOCKER / 4 }, (_, i) => ({ kind: 'locker', addr: base + at.heap + i * 4 })); findHeapEvents(r, ran.enter); }
+    else { r.slots = findSlots(r, ran.enter); findEvents(r, ran.enter); }
     return r;
   };
   /** The two values greet() keeps in its frame: where to go back to, and where main() had its own frame. */
   const study = (base: number, stackTop: number, guard: number) => {
+    if (heaps(setup.program)) return { buffer: base + at.heap + 4, ret: base + at.welcome, frame: base + at.heap };
     const r = assemble(new Uint8Array(), base, stackTop, guard), ret = r.slots.find(s => s.kind === 'return')!.addr;
     const stack = new DataView(seek(r.events[1].step).stack.buffer), read = (addr: number) => stack.getUint32(addr - stackTop + STACK_SIZE, true);
     return { buffer: r.buffer, ret: read(ret), frame: read(ret - 4) };
   };
 
-  const bad = talks(setup.program) ? [0, 10] : [10];
+  const bad = talks(setup.program) && !heaps(setup.program) ? [0, 10] : [10];
   let guard: number, base = BASE, stackTop = STACK_TOP, tonight: ReturnType<typeof study>;
   do {
     // Like glibc, the canary's first byte is zero: it stops text functions from reading it out.
@@ -143,28 +151,40 @@ export function run(setup: Setup): Run {
 
   // What the attacker knows comes from studying a copy of the program at home, without ASLR, and from what this one says aloud.
   const home = study(BASE, STACK_TOP, guard);
+  /** The same visit to the cloakroom at home: whatever is said there differently tonight is an address, and tells how far everything moved. */
+  let twin: Run | null = null;
   const learn = (r: Run | null, step = Infinity): Known => {
     const free = !setup.aslr || !!setup.leaked, sure = { canary: false, code: free, stack: free };
     const heard = (addr: number, bytes: number[]) => bytes.reduce<number | null>((n, i) => {
       const c = r!.said.find(c => c.secret && c.addr === addr + i && c.step <= step); return n === null || !c ? null : n + c.byte * 2 ** (8 * i);
     }, 0);
     let code = free ? base - BASE : 0, stack = free ? stackTop - STACK_TOP : 0, canary = 0;
-    if (r) {
+    if (r && twin) {
+      r.said.forEach((c, i) => {
+        const spoken = [0, 1, 2, 3].map(j => r.said[i + j]), away = twin!.said.slice(i, i + 4);
+        if (!spoken.every((x, j) => x?.secret && x.step <= step && x.addr === c.addr + j) || (c.addr - r.slots[0].addr) % LOCKER) return;
+        const read = (s: Said[]) => s.reduce((n, x, j) => n + x.byte * 2 ** (8 * j), 0);
+        if (read(away) > BASE) { code = read(spoken) - read(away); sure.code = true; }
+      });
+    } else if (r && !heaps(setup.program)) {
       const guarded = r.slots.find(s => s.kind === 'canary'), ret = r.slots.find(s => s.kind === 'return')!.addr;
       const c = guarded ? heard(guarded.addr, [1, 2, 3]) : null, f = heard(ret - 4, [0, 1, 2, 3]), h = heard(ret, [0, 1, 2]);
       if (c !== null) { canary = c; sure.canary = true; }
       if (f !== null) { stack = f - home.frame; sure.stack = true; }
       if (h !== null) { code = h - home.ret; sure.code = true; }
     }
+    if (heaps(setup.program)) { stack = code; sure.stack = sure.code; }
     return { vault: BASE + code + at.open_vault, key: key && BASE + code + key, buffer: home.buffer + stack, canary, sure };
   };
 
   let r: Run | null = null;
-  const letters = talks(setup.program) ? (setup.input.match(/[^\n]*\n/g) ?? []).slice(0, MAX_LETTERS) : [setup.input];
+  const letters = talks(setup.program) ? (setup.input.match(/[^\n]*\n/g) ?? []).slice(0, maxLetters(setup.program)) : [setup.input];
   // Each letter is written knowing what the program answered to the ones before.
   for (const text of letters) {
     const letter = encode(text.replace(/\n$/, ''), learn(r));
-    r = assemble(Uint8Array.from(talks(setup.program) ? [...r?.bytes ?? [], ...letter, 10] : letter), base, stackTop, guard);
+    const bytes: Uint8Array = Uint8Array.from(talks(setup.program) ? [...r?.bytes ?? [], ...letter, 10] : letter);
+    if (heaps(setup.program) && setup.aslr) twin = assemble(bytes, BASE, STACK_TOP, guard);
+    r = assemble(bytes, base, stackTop, guard);
   }
   r ??= assemble(new Uint8Array(), base, stackTop, guard);
   const last = r;
@@ -238,6 +258,69 @@ function findEvents(r: Run, enter: number) {
     if (meta & FLAG.EXEC) once({ step, kind: 'inject', addr: pc });
   }
   events.push({ step: r.steps, kind: r.outcome as EventKind });
+}
+
+/** Which locker an address is in, counting from 1; 0 if it is in none. */
+export const lockerOf = (r: Run, addr: number) => { const n = Math.floor((addr - r.base - r.symbols.heap) / LOCKER) + 1; return n > 0 && n <= LOCKERS ? n : 0; };
+export interface Locker { addr: number; /** Who it was given to last; null if it was never used. */ owner: 'guest' | 'note' | 'free' | null; /** Pointers the program still keeps to it. */ keys: ('guest' | 'note')[] }
+export function lockers(r: Run, step: number, moment: Moment): Locker[] {
+  const view = new DataView(moment.data.buffer), heap = r.base + r.symbols.heap;
+  return Array.from({ length: LOCKERS }, (_, i) => {
+    const addr = heap + i * LOCKER, last = r.events.findLast(e => e.step <= step && e.addr === addr && ['alloc', 'reuse', 'free', 'double'].includes(e.kind));
+    return { addr, owner: !last ? null : last.kind === 'free' || last.kind === 'double' ? 'free' : last.secret as 'guest' | 'note', keys: (['guest', 'note'] as const).filter(k => view.getUint32(r.symbols[k] - 0x1000, true) === addr) };
+  });
+}
+
+/** The same as findEvents() for the cloakroom, where what matters is who owns each locker and who still has its key. */
+function findHeapEvents(r: Run, enter: number) {
+  const { trace, base, symbols, events, said } = r, char = (c: string) => c.charCodeAt(0);
+  events.push({ step: 0, kind: 'start' }, { step: enter, kind: 'enter' });
+  const keys = { guest: 0, note: 0 }, owner = new Map<number, string>(), mine = new Set<number>(), leaked = new Set<number>();
+  let order = 0, first = 0, fresh = true, spoke = false, jumped = false, loaded = 0, emptied: 'guest' | 'note' | null = null;
+  const forgotten = (step: number) => {
+    if (emptied && keys[emptied] && owner.get(keys[emptied]) === 'free') events.push({ step, kind: 'dangling', byte: lockerOf(r, keys[emptied]), addr: keys[emptied], secret: emptied });
+    emptied = null;
+  };
+  for (let i = enter; i < r.steps; i++) {
+    const [pc, meta, addr, value] = trace.subarray(i * 4, i * 4 + 4), step = i + 1, at = pc - base, size = meta & 255;
+    if (meta & FLAG.INPUT) {
+      if (fresh) {
+        if (i > enter) { forgotten(i - 1); events.push({ step: i, kind: 'ask' }); }
+        order = value; first = addr; spoke = false; leaked.clear();
+      }
+      fresh = value === 10;
+    }
+    const who = at === symbols.free ? (order === char('l') ? 'guest' : 'note') : addr === base + symbols.guest ? 'guest' : 'note';
+    if (size === 4 && (addr === base + symbols.guest || addr === base + symbols.note)) {
+      const other = keys[who === 'guest' ? 'note' : 'guest'];
+      keys[who] = value;
+      if (value) { owner.set(value, who); events.push({ step, kind: value === other ? 'reuse' : 'alloc', byte: lockerOf(r, value), addr: value, secret: who }); }
+    }
+    if (at === symbols.free && !jumped) {
+      events.push({ step, kind: owner.get(keys[who]) === 'free' ? 'double' : 'free', byte: lockerOf(r, keys[who]), addr: keys[who], secret: who });
+      owner.set(keys[who], 'free'); emptied = who;
+    }
+    if (size && lockerOf(r, addr)) {
+      for (let j = 0; j < size; j++) if (meta & FLAG.STORE) mine.add(addr + j); else mine.delete(addr + j);
+      if (size === 1 && meta & FLAG.STORE) events.push({ step, kind: 'write', byte: letterByte(i), addr });
+    }
+    if (at === symbols.call && keys.guest && owner.get(keys.guest) !== 'guest') events.push({ step, kind: 'stale', byte: lockerOf(r, keys.guest), addr: keys.guest, secret: 'guest' });
+    if (at === symbols.read_note && keys.note && owner.get(keys.note) !== 'note') events.push({ step, kind: 'stale', byte: lockerOf(r, keys.note), addr: keys.note, secret: 'note' });
+    if ((at === symbols.print || at === symbols.say) && !spoke) { spoke = true; events.push({ step, kind: order === 10 ? 'greet' : 'echo' }); }
+    if (addr && !size && !(meta & FLAG.INPUT)) loaded = addr;
+    if (meta & FLAG.OUTPUT) {
+      // The program's own words in a locker are addresses, and always the first four bytes.
+      const n = lockerOf(r, loaded), last = said.at(-1), inside = n > 0 && !mine.has(loaded) && (loaded - base - symbols.heap) % LOCKER < 4;
+      const secret = inside && (value > 0 || !!last?.secret && last.addr === loaded - 1);
+      said.push({ step, byte: value, addr: loaded, secret });
+      if (secret && !leaked.has(n)) { leaked.add(n); events.push({ step, kind: 'leak', byte: n, addr: loaded, secret: owner.get(loaded - (loaded - base - symbols.heap) % LOCKER) as SlotKind }); }
+    }
+    if (meta & FLAG.JUMP && !jumped) { jumped = true; events.push({ step, kind: 'hijack', addr: value }); }
+    if (meta & FLAG.EXEC && !events.some(e => e.kind === 'inject')) events.push({ step, kind: 'inject', addr: pc });
+  }
+  if (r.outcome === 'waiting') forgotten(r.steps - 1);
+  events.push({ step: r.steps, kind: r.outcome as EventKind });
+  function letterByte(i: number) { for (; ; i--) if (trace[i * 4 + 1] & FLAG.INPUT) return trace[i * 4 + 2] - first; }
 }
 
 /** Steps where the program starts reading each letter. */

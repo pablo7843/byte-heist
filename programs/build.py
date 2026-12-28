@@ -37,7 +37,10 @@ def lines(elf):
 PROGRAMS = {
     "door": ("door.c", "all", [], []), "vip": ("door.c", "all", ["-DVIP"], []),
     "echo": ("echo.c", "strong", [], []), "safe": ("echo.c", "strong", [], ["-DKEY"]),
+    # Nothing in the cloakroom keeps an array on the stack: a canary would change nothing, so there is one build.
+    "desk": ("desk.c", None, ["-DVIP"], ["-DHEAP"]), "bell": ("desk.c", None, [], ["-DHEAP"]),
 }
+DATA = {"__stack_chk_guard", "guest", "note", "heap", "quarantine"}
 
 
 def build(tmp, program, canary, patch):
@@ -52,7 +55,7 @@ def build(tmp, program, canary, patch):
         elf = ELFFile(file)
         section = lambda name: elf.get_section_by_name(name)
         symbols = {s.name: s["st_value"] for s in section(".symtab").iter_symbols()
-                   if s["st_info"]["type"] == "STT_FUNC" or s.name == "__stack_chk_guard"}
+                   if s["st_info"]["type"] == "STT_FUNC" or s.name in DATA}
         return key, {
             "text": base64.b64encode(section(".text").data()).decode(),
             "data": base64.b64encode(section(".data").data()).decode(),
@@ -63,8 +66,8 @@ def build(tmp, program, canary, patch):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor() as pool:
-        built = dict(pool.map(lambda v: build(tmp, *v), itertools.product(PROGRAMS, [0, 1], range(4))))
-    sources = {name: (HERE / name).read_text(encoding="utf-8") for name in ("door.c", "echo.c")}
+        built = dict(pool.map(lambda v: build(tmp, *v), [(p, c, n) for p, c, n in itertools.product(PROGRAMS, [0, 1], range(4)) if PROGRAMS[p][1] or not c]))
+    sources = {name: (HERE / name).read_text(encoding="utf-8") for name in ("door.c", "echo.c", "desk.c")}
     target = HERE.parent / "src" / "programs.json"
     target.write_text(json.dumps({"sources": sources, "builds": built}, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
     print(len(built), "programs,", target.stat().st_size, "bytes")

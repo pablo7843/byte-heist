@@ -1,6 +1,6 @@
-# Canario
+# Robabyte
 
-**A robbery inside a computer, one letter at a time.** A 2D pixel art game about a real stack overflow: rob the program, defend it, investigate it or fix it.
+**A robbery inside a computer, one letter at a time.** A 2D pixel art game about real memory bugs, on the stack and on the heap: rob the program, defend it, investigate it or fix it.
 
 [Español](README.es.md)
 
@@ -14,10 +14,10 @@ A doorman writes down visitors' names without counting the letters. The tower is
 
 | Side | What you do |
 | --- | --- |
-| **Attack** (8 missions) | Write the letter that opens the vault: change a neighbouring variable, hijack the return address, inject code, leak the canary, leak an address, chain pieces of the program (ROP) |
-| **Defence** (4) | Spend a few coins on a canary, non-executable memory (NX), random addresses (ASLR) or fixing the bug, without losing customers |
-| **Analysis** (3) | Rewind a recording, find the exact moment it went wrong and tell a crash from an attack |
-| **Code** (2) | Three fixes that compile. Only one holds |
+| **Attack** (12 missions) | Write the letter that opens the vault: change a neighbouring variable, hijack the return address, inject code, leak the canary, leak an address, chain pieces of the program (ROP), use memory that was already freed |
+| **Defence** (5) | Spend a few coins on a canary, non-executable memory (NX), random addresses (ASLR), a quarantine for freed memory or fixing the bug, without losing customers |
+| **Analysis** (4) | Rewind a recording, find the exact moment it went wrong and tell a crash from an attack |
+| **Code** (3) | Three fixes that compile. Only one holds |
 
 There is also a lab with no rules.
 
@@ -33,6 +33,17 @@ A second doorman repeats your name aloud and never closes the text with a zero. 
 
 The canary, NX and ASLR all stay on and all do their job. The attacker's addresses are worked out only from the bytes the program has said, and they change every night.
 
+## A key nobody threw away
+
+![Two ghosts: the doorman opens a locker with an old key](docs/ghosts.jpg)
+
+The third doorman does count the letters. He runs a cloakroom, the program's heap: four lockers that are lent and given back. When you leave, he clears your locker but keeps the key, a dangling pointer. If something else is stored there, he will trust it as if it were still your card.
+
+- With the old key to a note, he reads aloud an address from inside the program.
+- With the old key to a card, he calls whatever number a note has put there.
+
+No letter is ever written out of place, so the canary has nothing to watch. Freeing twice also corrupts the list of free lockers, and that is not scripted either.
+
 ## Four points of view
 
 The same instant can be seen as a **game**, as an **attacker** (offsets, addresses, registers), as an **analyst** (alerts, CWE, a report you can copy) or as a **developer** (the C line and the assembly being run). You can switch at any time, and move back and forth one instruction at a time.
@@ -41,6 +52,7 @@ The same instant can be seen as a **game**, as an **attacker** (offsets, address
 
 - Real: RV32IM instructions, Clang's stack layout and stack protector, page permissions, position-independent code moved by ASLR.
 - Simplified: one process, 4 KB pages for everything, four system calls of its own and no libc. ASLR is weaker than in a real system. Nights with a line break inside a secret are drawn again, and with the doorman who talks so are those with a zero in the middle: a real attack would sometimes have to retry. A 32-bit RISC-V is easier to read than x86-64, but offsets and instructions differ there.
+- The heap is a small allocator with one size of block, no metadata checks and a quarantine that can be switched on. It lives in the same page as the global variables, so ASLR moves it together with the program: in a real system they move separately. Real allocators have more sizes and more checks.
 - Following the red bytes is an approximation: shifts and comparisons mark the whole result, and decisions taken because of the input are not followed.
 
 Everything happens inside the page. There is no server and nothing is sent anywhere.
@@ -73,11 +85,11 @@ cd core && cargo test    # the processor
 
 | | |
 | --- | --- |
-| `programs/` | The two vulnerable C programs and their 32 builds |
+| `programs/` | The three vulnerable C programs and their 40 builds |
 | `core/` | The processor, in Rust compiled to WebAssembly (no dependencies) |
 | `src/machine.ts` | Runs a program and finds the moments that matter |
-| `src/missions.ts` | The seventeen missions |
-| `src/scene.ts` | The tower, on a canvas |
+| `src/missions.ts` | The twenty-four missions |
+| `src/scene.ts` | The tower and the cloakroom, on a canvas |
 | `src/lenses.ts` | The four points of view |
 
 Going back in time is running again from the start: the machine is deterministic and a run takes less than a frame.
@@ -86,7 +98,7 @@ Going back in time is running again from the start: the machine is deterministic
 
 1. ~~Stack overflow, three defences, four points of view~~
 2. ~~Beating the defences: leaking an address and chaining pieces of the program (ROP)~~
-3. Heap: using memory that was already freed
+3. ~~Heap: using memory that was already freed~~
 4. A small replica of a real, known vulnerability
 
 MIT licence. The `PC Sec Head` font is under the [SIL Open Font License](src/fonts/pcsec-head-OFL.txt).

@@ -81,4 +81,15 @@ pub extern "C" fn stack_origins() -> usize {
     with(|m, _| m.regions[2].origin.as_ptr() as usize)
 }
 
+/// The same for the page of global variables, where the heap lives.
+#[unsafe(no_mangle)]
+pub extern "C" fn data_bytes() -> usize {
+    with(|m, _| m.regions[1].bytes.as_ptr() as usize)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn data_origins() -> usize {
+    with(|m, _| m.regions[1].origin.as_ptr() as usize)
+}
+
 const _: () = assert!(Outcome::TooLong as u32 == 8 && size_of::<crate::Step>() == 16);
