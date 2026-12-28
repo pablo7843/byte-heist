@@ -1,6 +1,6 @@
 {
-  "name": "robabyte",
-  "version": "0.3.0",
+  "name": "byte-heist",
+  "version": "0.4.0",
   "private": true,
   "license": "MIT",
   "type": "module",

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { disasm } from '../src/disasm.ts';
 import { answer, build, consumed, encode, letterAt, load, lockers, output, run, seek, turns, where, type Setup } from '../src/machine.ts';
-import { GHOSTS, HEIST, NONE } from '../src/missions.ts';
+import { BLEED, GHOSTS, HEIST, NONE } from '../src/missions.ts';
 
 await load(readFileSync(new URL('../src/core.wasm', import.meta.url)));
 const go = (s: Partial<Setup>) => run({ ...NONE, program: 'door', input: '', ...s });
@@ -71,11 +71,12 @@ test('every step can be revisited and the red bytes are where they should be', (
 });
 
 test('the letter is encoded byte by byte', () => {
-  const at = { vault: 0x10258, buffer: 0x7fffef80, key: 0x10280, canary: 0x44332200 };
+  const at = { vault: 0x10258, buffer: 0x7fffef80, key: 0x10280, canary: 0x44332200, word: 'SESAME' };
   assert.deepEqual([...encode('A\\x00{vault}ñ{buffer}', at)], [65, 0, 0x58, 2, 1, 0, 0xc3, 0xb1, 0x80, 0xef, 0xff, 0x7f]);
   assert.deepEqual([...encode('{canary}{key}', at)], [0, 0x22, 0x33, 0x44, 0x80, 2, 1, 0]);
   assert.equal(encode('{code}', at).length, 8);
   assert.equal(encode('{nope}\\xg', at).length, 9);
+  assert.equal(String.fromCharCode(...encode('p{password}', at)), 'pSESAME');
   assert.equal(encode(A(999), at).length, 160);
 });
 
@@ -121,10 +122,10 @@ test('the recording waits for the next letter and earlier turns do not change', 
 test('an attacker knows only what was said aloud, and it is true', () => {
   const at = (input: string) => go({ program: 'safe', ...ALL, input });
   const blind = at('ANA\n').known, canary = at(`${A(17)}\n`), all = at(`${A(17)}\n${A(24)}\n`);
-  assert.deepEqual(blind.sure, { canary: false, code: false, stack: false });
-  assert.deepEqual(canary.known.sure, { canary: true, code: false, stack: false });
+  assert.deepEqual(blind.sure, { canary: false, code: false, stack: false, word: false });
+  assert.deepEqual(canary.known.sure, { canary: true, code: false, stack: false, word: false });
   assert.equal(canary.known.canary, canary.guard);
-  assert.deepEqual(all.known.sure, { canary: true, code: true, stack: true });
+  assert.deepEqual(all.known.sure, { canary: true, code: true, stack: true, word: false });
   assert.equal(all.known.vault, all.base + all.symbols.open_vault);
   assert.equal(all.known.buffer, all.buffer);
   assert.notEqual(blind.vault, all.known.vault);
@@ -178,4 +179,34 @@ test('one address read through the old key places the whole program', () => {
     assert.equal(go({ program: 'bell', nx: true, aslr: true, seed, input: GHOSTS }).outcome, 'vault', `seed ${seed}`);
   }
   assert.ok(!go({ program: 'bell', aslr: true, input: orders('nAAAA', 'r') }).known.sure.code);
+});
+
+test('Heartbleed: he repeats what he is asked for, not what he got', () => {
+  const pulse = (s: Partial<Setup>) => go({ program: 'pulse', canary: true, nx: true, aslr: true, ...s }), secrets = (r: ReturnType<typeof go>) => String.fromCharCode(...r.said.filter(c => c.secret).map(c => c.byte));
+  for (const patch of [0, 1, 2, 3] as const) for (const seed of [1, 2, 3]) {
+    const r = pulse({ patch, seed, input: orders('h4:HOLA', 'h0:', 'h16:ABCDEFGHIJKLMNOP', 'pNOTTHIS', '') });
+    assert.equal(r.outcome, 'exit');
+    assert.equal(output(r, r.steps), 'Still here: HOLAStill here: Still here: ABCDEFGHIJKLMNOPWrong password. Good night!');
+    assert.ok(!r.events.some(e => ['overread', 'leak', 'login'].includes(e.kind)));
+  }
+  const words = new Set<string>();
+  for (let seed = 1; seed <= 100; seed++) {
+    const r = pulse({ seed, input: BLEED });
+    assert.equal(r.outcome, 'vault', `seed ${seed}`);
+    assert.equal(secrets(r), `ROSA, ROOM 12${r.known.word}`);
+    assert.ok(!r.knownAt(turns(r)[0]).word);
+    words.add(r.known.word);
+  }
+  assert.equal(words.size, 100);
+  assert.deepEqual(pulse({ input: BLEED }).events.map(e => e.kind).filter(k => k !== 'write'), ['start', 'enter', 'echo', 'overread', 'leak', 'leak', 'ask', 'login', 'vault']);
+  // The real fix discards the message in silence. A cap only makes the leak shorter, and wiping the note does nothing for its neighbours.
+  assert.equal(output(pulse({ patch: 1, input: orders('h40:A') }), Infinity), '');
+  assert.equal(secrets(pulse({ patch: 2, input: BLEED })), 'ROSA, ROOM 12');
+  assert.equal(pulse({ patch: 3, input: BLEED }).outcome, 'vault');
+  // Yesterday's password works until it is changed.
+  const old = { patch: 1 as const, leaked: true, input: orders('p{password}', '') };
+  assert.equal(pulse(old).outcome, 'vault'); assert.equal(pulse({ ...old, rotate: true }).outcome, 'exit');
+  assert.equal(pulse({ rotate: true, input: BLEED }).outcome, 'vault');
+  // Asking for as much as possible, as often as possible, still fits in a recording.
+  assert.equal(pulse({ input: orders(...Array(5).fill('h255:A')) }).outcome, 'waiting');
 });

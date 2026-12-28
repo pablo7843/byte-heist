@@ -1,4 +1,4 @@
-# Robabyte
+# Byte Heist
 
 **A robbery inside a computer, one letter at a time.** A 2D pixel art game about real memory bugs, on the stack and on the heap: rob the program, defend it, investigate it or fix it.
 
@@ -14,10 +14,10 @@ A doorman writes down visitors' names without counting the letters. The tower is
 
 | Side | What you do |
 | --- | --- |
-| **Attack** (12 missions) | Write the letter that opens the vault: change a neighbouring variable, hijack the return address, inject code, leak the canary, leak an address, chain pieces of the program (ROP), use memory that was already freed |
-| **Defence** (5) | Spend a few coins on a canary, non-executable memory (NX), random addresses (ASLR), a quarantine for freed memory or fixing the bug, without losing customers |
-| **Analysis** (4) | Rewind a recording, find the exact moment it went wrong and tell a crash from an attack |
-| **Code** (3) | Three fixes that compile. Only one holds |
+| **Attack** (13 missions) | Write the letter that opens the vault: change a neighbouring variable, hijack the return address, inject code, leak the canary, leak an address, chain pieces of the program (ROP), use memory that was already freed, make a server read out its own secrets |
+| **Defence** (6) | Spend a few coins on a canary, non-executable memory (NX), random addresses (ASLR), a quarantine for freed memory, a new password or fixing the bug, without losing customers |
+| **Analysis** (5) | Rewind a recording, find the exact moment it went wrong and tell a crash from an attack |
+| **Code** (4) | Three fixes that compile. Only one holds |
 
 There is also a lab with no rules.
 
@@ -43,6 +43,18 @@ The third doorman does count the letters. He runs a cloakroom, the program's hea
 - With the old key to a card, he calls whatever number a note has put there.
 
 No letter is ever written out of place, so the canary has nothing to watch. Freeing twice also corrupts the list of free lockers, and that is not scripted either.
+
+## A small Heartbleed
+
+![Are you still there?: the doorman reads on into the next lockers](docs/bleed.jpg)
+
+The fourth program copies a real bug: Heartbleed, [CVE-2014-0160](https://nvd.nist.gov/vuln/detail/CVE-2014-0160). To prove he is still awake, the doorman repeats what you say. You tell him how many letters there are, and he believes you: ask for `40:A` and he reads your letter, another guest's card and the vault's password.
+
+- Nothing is written and nothing jumps, so the canary, NX and ASLR never notice.
+- The good fix does what [OpenSSL's](https://github.com/openssl/openssl/commit/96db9023b881d7cd9f379b0c154650d6c108e9a3) did: if the message claims more than what arrived, discard it in silence.
+- Patching is not enough. A password that got out yesterday still opens the vault until someone changes it.
+
+It is a replica of the mistake, not of the protocol: there is no TLS, the length takes one byte instead of two, and the secrets sit right next to the message. In a real server, an attacker had to ask many times and see what came out.
 
 ## Four points of view
 
@@ -85,10 +97,10 @@ cd core && cargo test    # the processor
 
 | | |
 | --- | --- |
-| `programs/` | The three vulnerable C programs and their 40 builds |
+| `programs/` | The four vulnerable C programs and their 44 builds |
 | `core/` | The processor, in Rust compiled to WebAssembly (no dependencies) |
 | `src/machine.ts` | Runs a program and finds the moments that matter |
-| `src/missions.ts` | The twenty-four missions |
+| `src/missions.ts` | The twenty-eight missions |
 | `src/scene.ts` | The tower and the cloakroom, on a canvas |
 | `src/lenses.ts` | The four points of view |
 
@@ -99,6 +111,6 @@ Going back in time is running again from the start: the machine is deterministic
 1. ~~Stack overflow, three defences, four points of view~~
 2. ~~Beating the defences: leaking an address and chaining pieces of the program (ROP)~~
 3. ~~Heap: using memory that was already freed~~
-4. A small replica of a real, known vulnerability
+4. ~~A small replica of a real, known vulnerability (Heartbleed)~~
 
 MIT licence. The `PC Sec Head` font is under the [SIL Open Font License](src/fonts/pcsec-head-OFL.txt).

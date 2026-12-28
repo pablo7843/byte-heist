@@ -1,10 +1,10 @@
 // Every mission is played on the real machine: nothing here says who wins, only what to look at.
-import { heaps, run, robbed, talks, type Defences, type EventKind, type Patch, type Program, type Run, type Setup } from './machine.ts';
+import { bleeds, heaps, run, robbed, talks, type Defences, type EventKind, type Patch, type Program, type Run, type Setup } from './machine.ts';
 
 export type Role = 'attacker' | 'guard' | 'analyst' | 'coder';
 export type Text = [es: string, en: string];
-export type Piece = 'vault' | 'buffer' | 'code' | 'key' | 'canary';
-export type Shield = 'canary' | 'nx' | 'aslr' | 'late' | 'patch';
+export type Piece = 'vault' | 'buffer' | 'code' | 'key' | 'canary' | 'password';
+export type Shield = 'canary' | 'nx' | 'aslr' | 'late' | 'rotate' | 'patch';
 
 interface Base { id: string; title: Text; brief: Text; hints: Text[]; lesson: Text; program: Program }
 export interface Attack extends Base { role: 'attacker'; defences: Defences; pieces: Piece[]; needs?: EventKind }
@@ -22,7 +22,7 @@ export interface Fix extends Base { role: 'coder'; visitors: Visitor[] }
 export type Mission = Attack | Guard | Case | Fix;
 
 export const NONE: Defences = { canary: false, nx: false, aslr: false, patch: 0 };
-export const PRICE: Record<Shield, number> = { canary: 1, nx: 1, aslr: 1, late: 1, patch: 3 };
+export const PRICE: Record<Shield, number> = { canary: 1, nx: 1, aslr: 1, late: 1, rotate: 1, patch: 3 };
 const A = (n: number) => 'A'.repeat(n);
 
 const ANA: Visitor = { name: ['Ana', 'Ana'], input: 'ANA' };
@@ -52,6 +52,14 @@ export const GHOSTS = orders('nAAAA', 't', 'eA', 'r', 'l', 'n{vault}', 'c', '');
 const MEDIUM: Visitor = { name: ['La Médium', 'The Medium'], input: GHOSTS, foe: true };
 const READER: Visitor = { ...SPY, input: orders('nAAAA', 't', 'eA', 'r', '') };
 const SQUATTER: Visitor = { name: ['El Okupa', 'The Squatter'], input: orders('eA', 'l', 'n{vault}', 'c', ''), foe: true };
+
+// Phase four, the replica of Heartbleed: h(eartbeat) with how many letters and which ones, p(assword) to open the vault.
+const POLITE: Visitor = { ...ANA, input: orders('h3:ANA', '') };
+const CHATTY: Visitor = { ...MAX, input: orders('h11:MAXIMILIANO', 'h4:HOLA', 'h0:', '') };
+export const BLEED = orders('h40:A', 'p{password}', '');
+const LISTENER: Visitor = { name: ['La Oyente', 'The Listener'], input: BLEED, foe: true };
+const OLD_HAND: Visitor = { name: ['El de Ayer', 'Yesterday’s Man'], input: orders('p{password}', ''), foe: true, leaked: true };
+const GOSSIP: Visitor = { ...SPY, name: ['La Cotilla', 'The Gossip'], input: orders('h32:A', '') };
 
 export const MISSIONS: Mission[] = [
   {
@@ -249,13 +257,46 @@ export const MISSIONS: Mission[] = [
     hints: [['Limpiar la taquilla no sirve si luego entra otro y el portero sigue teniendo la llave.', 'Cleaning the locker is no use if someone else moves in and the doorman still has the key.'], ['El mismo fallo suele estar en más de un sitio.', 'The same bug is usually in more than one place.']],
     lesson: ['Al encontrar un fallo, busca a sus hermanos. Lenguajes como Rust impiden este error al compilar; en C hay que acordarse siempre.', 'When you find a bug, look for its siblings. Languages like Rust rule this mistake out when compiling; in C you must always remember.'],
   },
+  {
+    id: 'still-there', role: 'attacker', program: 'pulse', defences: { canary: true, nx: true, aslr: true, patch: 0 }, pieces: ['password'],
+    title: ['¿Sigues ahí?', 'Are you still there?'],
+    brief: ['Este fallo existió: es Heartbleed, de 2014. Para probar que sigue despierto, el portero repite lo que le digas. Tú pones el número de letras y las letras: «4:HOLA». La caja se abre con una contraseña.', 'This bug was real: it is Heartbleed, from 2014. To prove he is still awake, the doorman repeats whatever you say. You give the number of letters and the letters: “5:HELLO”. The vault opens with a password.'],
+    hints: [['¿Y si dices un número más grande que las letras que mandas?', 'What if you say a bigger number than the letters you send?'], ['Pide «40:A». Cuando lea la contraseña en voz alta, usa el botón CONTRASEÑA y dísela.', 'Ask for “40:A”. When he reads the password aloud, use the PASSWORD button and tell him.']],
+    lesson: ['Con todas las defensas puestas y sin romper nada. Así se podían leer hasta 64 KB de memoria de un servidor en cada mensaje: contraseñas, sesiones y claves privadas (CVE-2014-0160).', 'With every defence on, and nothing broken. This is how up to 64 KB of a server’s memory could be read with each message: passwords, sessions and private keys (CVE-2014-0160).'],
+  },
+  {
+    id: 'day-after', role: 'guard', program: 'pulse', coins: 4, visitors: [POLITE, OLD_HAND, CHATTY, LISTENER],
+    title: ['El día después', 'The day after'],
+    brief: ['Es 8 de abril de 2014 y todo el mundo acaba de enterarse del fallo. Ya puedes arreglar el código. Pero alguien pasó ayer por aquí, antes que tú.', 'It is 8 April 2014 and everyone has just heard about the bug. You can fix the code now. But someone came by yesterday, before you did.'],
+    hints: [['El canario, el candado y la niebla vigilan lo que se escribe o adónde se salta. Aquí solo se lee.', 'The canary, the padlock and the fog watch what is written or where he jumps. Here, he only reads.'], ['Arreglar el código no borra lo que ya se llevaron.', 'Fixing the code does not undo what was already taken.']],
+    lesson: ['Un parche cierra la puerta, pero no devuelve lo robado. Tras Heartbleed hubo que cambiar contraseñas y certificados, no solo actualizar.', 'A patch closes the door, but it does not bring back what was stolen. After Heartbleed, passwords and certificates had to be changed, not just software updated.'],
+  },
+  {
+    id: 'no-trace', role: 'analyst', program: 'pulse', setup: { canary: true, nx: true, aslr: true, patch: 0, program: 'pulse', input: orders('h4:HOLA', 'h40:A', 'p{password}'), seed: 9 },
+    title: ['Entró con la contraseña', 'They used the password'],
+    brief: ['Alguien abrió la caja con la contraseña correcta, al primer intento. Ningún fallo, ninguna caída. ¿Cómo la sabía?', 'Someone opened the vault with the right password, first time. No error, no crash. How did they know it?'],
+    hints: [['No mires la entrada en la caja: mira lo que el portero dijo antes.', 'Do not look at the vault being opened: look at what the doorman said before.'], ['Compara el número que le piden con las letras que le llegan.', 'Compare the number he is asked for with the letters he gets.']],
+    questions: [
+      { ask: ['Busca el momento en que el portero empieza a leer algo que nadie le había mandado.', 'Find the moment the doorman starts reading something nobody had sent him.'], mark: 'overread', why: ['Le habían llegado menos letras de las que le pidieron repetir, y siguió leyendo.', 'He got fewer letters than he was asked to repeat, and he kept reading.'] },
+      { ask: ['En ese mensaje, ¿cuántas letras pidió y cuántas mandó?', 'In that message, how many letters did they ask for and how many did they send?'], options: [['Pidió 4 y mandó 4', 'Asked for 4, sent 4'], ['Pidió 40 y mandó 1', 'Asked for 40, sent 1'], ['Pidió 40 y mandó 40', 'Asked for 40, sent 40']], answer: 1, why: ['El programa se creyó el número. Las otras 39 letras salieron de su memoria.', 'The program believed the number. The other 39 letters came out of its memory.'] },
+      { ask: ['El código ya está arreglado. ¿Qué falta por hacer?', 'The code is fixed now. What is left to do?'], options: [['Nada más', 'Nothing else'], ['Encender la niebla (ASLR)', 'Turn on the fog (ASLR)'], ['Cambiar la contraseña', 'Change the password']], answer: 2, why: ['Todo lo que estuvo en esa memoria se da por robado.', 'Everything that was in that memory must be treated as stolen.'] },
+    ],
+    lesson: ['El Heartbleed real no dejaba rastro en los registros habituales: los servidores no apuntaban esos mensajes. Aquí tenías una grabación.', 'The real Heartbleed left no trace in the usual logs: servers did not record those messages. Here you had a recording.'],
+  },
+  {
+    id: 'two-lines', role: 'coder', program: 'pulse', visitors: [POLITE, CHATTY, LISTENER, GOSSIP],
+    title: ['El arreglo de verdad', 'The real fix'],
+    brief: ['Uno de estos arreglos hace lo mismo que el que publicó OpenSSL en abril de 2014. Los otros dos suenan bien.', 'One of these fixes does the same as the one OpenSSL published in April 2014. The other two sound good.'],
+    hints: [['Un tope fijo no sabe cuántas letras han llegado esta vez.', 'A fixed cap does not know how many letters came this time.'], ['Hay que comparar lo que dicen con lo que llega.', 'What they say must be compared with what arrives.']],
+    lesson: ['El original dice: «if (1 + 2 + payload + 16 > s->s3->rrec.length) return 0;». Nunca te fíes de un tamaño que te dice otro: compruébalo.', 'The original reads: “if (1 + 2 + payload + 16 > s->s3->rrec.length) return 0;”. Never trust a size that someone else tells you: check it.'],
+  },
 ];
 
 export const solved = (m: Attack, r: Run) => robbed(r) && (!m.needs || r.events.some(e => e.kind === m.needs));
 export const visit = (program: Program, d: Defences, v: Visitor, seed: number) => run({ ...d, program, input: d.canary && v.guarded || v.input, leaked: v.leaked, seed });
 /** A thief must leave empty-handed, a spy without hearing anything secret; a customer must be served. */
 export const fine = (v: Visitor, r: Run) => (v.spy ? !robbed(r) && !r.said.some(c => c.secret) : v.foe ? !robbed(r) : r.outcome === 'exit');
-export const cost = (d: Defences) => (d.canary ? PRICE.canary : 0) + (d.nx ? PRICE.nx : 0) + (d.aslr ? PRICE.aslr : 0) + (d.late ? PRICE.late : 0) + (d.patch ? PRICE.patch : 0);
+export const cost = (d: Defences) => (d.canary ? PRICE.canary : 0) + (d.nx ? PRICE.nx : 0) + (d.aslr ? PRICE.aslr : 0) + (d.late ? PRICE.late : 0) + (d.rotate ? PRICE.rotate : 0) + (d.patch ? PRICE.patch : 0);
 /** The recording is stopped at the right moment if that is the last thing that happened. */
 export function marked(r: Run, kind: EventKind, step: number) {
   const at = r.events.find(e => e.kind === kind)!.step;
@@ -277,4 +318,9 @@ const DESK_PATCHES: Proposal[] = [
   { patch: 2, name: ['Tirar la llave de la ficha', 'Throw away the card key'], code: 'free(guest);\nguest = 0;\n/* ... */\nfree(note);' },
   { patch: 1, name: ['Tirar las dos llaves', 'Throw away both keys'], code: 'free(guest);\nguest = 0;\n/* ... */\nfree(note);\nnote = 0;' },
 ];
-export const patchesFor = (p: Program) => heaps(p) ? DESK_PATCHES : talks(p) ? ECHO_PATCHES : DOOR_PATCHES;
+const PULSE_PATCHES: Proposal[] = [
+  { patch: 2, name: ['Poner un tope', 'Set a cap'], code: 'if (claimed > 32) claimed = 32;\nsay(note, claimed);' },
+  { patch: 1, name: ['Comparar con lo que ha llegado', 'Compare with what arrived'], code: 'if (claimed > received) return;\nsay(note, claimed);' },
+  { patch: 3, name: ['Borrar la nota antes', 'Wipe the note first'], code: 'wipe(note, 16);\nreceived = read_text(note, 16);\nsay(note, claimed);' },
+];
+export const patchesFor = (p: Program) => bleeds(p) ? PULSE_PATCHES : heaps(p) ? DESK_PATCHES : talks(p) ? ECHO_PATCHES : DOOR_PATCHES;

@@ -1,17 +1,17 @@
 import './style.css';
 import wasmUrl from './core.wasm?url';
-import { answer, consumed, encode, heaps, hex, load, lockers, MAX_INPUT, maxLetters, output, run, seek, talks, turns, type Event, type Moment, type Patch, type Run, type Said, type Setup } from './machine.ts';
+import { answer, bleeds, consumed, encode, heaps, hex, load, lockers, MAX_INPUT, maxLetters, output, run, seek, talks, turns, type Event, type Moment, type Patch, type Run, type Said, type Setup } from './machine.ts';
 import { cost, fine, marked, MISSIONS, NONE, patchesFor, PRICE, solved, visit, type Mission, type Piece, type Role, type Shield, type Text, type Visitor } from './missions.ts';
 import { fill, lensPanel, report } from './lenses.ts';
 import { floorAt, H, Scene, W } from './scene.ts';
 import { PAL, S } from './sprites.ts';
-import { LENSES, ORDERS, ROLES, shieldFor, shieldsOf, SLOTS, UI, voice as voiceOf, type Lens } from './texts.ts';
+import { LENSES, ORDERS, ordersOf, ROLES, shieldFor, shieldsOf, SLOTS, UI, voice as voiceOf, type Lens } from './texts.ts';
 
 const app = document.querySelector<HTMLElement>('#app')!;
 const store = {
-  // The game was called Canario at first: progress saved then still counts.
-  get: (k: string) => { try { return localStorage.getItem(`robabyte.${k}`) ?? localStorage.getItem(`canario.${k}`); } catch { return null; } },
-  set: (k: string, v: string) => { try { localStorage.setItem(`robabyte.${k}`, v); } catch { /* private mode: play on without saving */ } },
+  // The game has had other names: progress saved then still counts.
+  get: (k: string) => { try { return ['byteheist', 'robabyte', 'canario'].map(n => localStorage.getItem(`${n}.${k}`)).find(v => v !== null) ?? null; } catch { return null; } },
+  set: (k: string, v: string) => { try { localStorage.setItem(`byteheist.${k}`, v); } catch { /* private mode: play on without saving */ } },
 };
 let lang: 0 | 1 = (store.get('lang') ?? (navigator.language.startsWith('es') ? 'es' : 'en')) === 'es' ? 0 : 1;
 const done = new Set((store.get('done') ?? '').split(',').filter(id => MISSIONS.some(m => m.id === id)));
@@ -39,7 +39,7 @@ const icon = (name: string, size = 2, col: string = PAL.y) => {
 };
 
 // ── Screens ────────────────────────────────────────────────────────────────
-const top = (inside: string) => `<header><a class="logo" href="#">${icon('run1', 2)}<span>ROBABYTE</span></a><nav>${inside}<button data-do="lang" lang="${lang ? 'es' : 'en'}">${lang ? 'Español' : 'English'}</button></nav></header>`;
+const top = (inside: string) => `<header><a class="logo" href="#">${icon('run1', 2)}<span>BYTE HEIST</span></a><nav>${inside}<button data-do="lang" lang="${lang ? 'es' : 'en'}">${lang ? 'Español' : 'English'}</button></nav></header>`;
 
 function home() {
   s = null;
@@ -78,7 +78,7 @@ function show(setup: Setup, foe: boolean, play = false, turn = 0) {
   $('#time .marks').innerHTML = r.events.filter(e => e.kind !== 'write').map(e => `<i class="${tone(e)}" style="left:${e.step / r.steps * 100}%"></i>`).join('');
   go(turns(r)[turn] ?? r.events[1].step);
 }
-const tone = (e: Event) => ['start', 'enter', 'greet', 'exit', 'ask', 'waiting', 'echo', 'alloc', 'free'].includes(e.kind) ? 'calm' : ['alarm', 'noexec'].includes(e.kind) ? 'guarded' : 'bad';
+const tone = (e: Event) => ['start', 'enter', 'greet', 'exit', 'ask', 'waiting', 'echo', 'alloc', 'free', 'login'].includes(e.kind) ? 'calm' : ['alarm', 'noexec'].includes(e.kind) ? 'guarded' : 'bad';
 const now = () => s!.run.events.findLast(e => e.step <= s!.step)!;
 
 let wait = 0;
@@ -111,7 +111,7 @@ function moment() {
 const aloud = (said: Said[]) => {
   let html = '', plain: number[] = [];
   const flush = () => { html += esc(new TextDecoder().decode(Uint8Array.from(plain)).replace(/[\p{Cc}\ufffd]/gu, '·')); plain = []; };
-  for (const c of said) if (c.secret) { flush(); html += `<mark class="secret">${hex(c.byte, 2)}</mark>`; } else plain.push(c.byte);
+  for (const c of said) if (c.secret) { flush(); html += `<mark class="secret">${bleeds(s!.setup.program) && c.byte > 31 && c.byte < 127 ? esc(String.fromCharCode(c.byte)) : hex(c.byte, 2)}</mark>`; } else plain.push(c.byte);
   flush();
   return html;
 };
@@ -128,22 +128,26 @@ function finish() {
 }
 
 // ── Left panel ─────────────────────────────────────────────────────────────
-const PIECES: Record<Piece, Text> = { vault: ['Caja', 'Vault'], buffer: ['Mi nombre', 'My name'], code: ['Órdenes', 'Orders'], key: ['Llave', 'Key'], canary: ['Canario', 'Canary'] };
+const PIECES: Record<Piece, Text> = { vault: ['Caja', 'Vault'], buffer: ['Mi nombre', 'My name'], code: ['Órdenes', 'Orders'], key: ['Llave', 'Key'], canary: ['Canario', 'Canary'], password: ['Contraseña', 'Password'] };
 const pieceName = (p: Piece) => T(p === 'buffer' && heaps(s!.setup.program) ? ['Mi nota', 'My note'] : PIECES[p]);
 /** An order of the cloakroom reads as what it does, not as the letter that asks for it. */
 const spoken = (text: string) => heaps(s!.setup.program) && text ? `<b>${T(ORDERS[text[0]]?.name ?? UI.nothing)}</b> ${esc(text.slice(1))}` : esc(text) || `<em>${T(heaps(s!.setup.program) ? UI.bye : UI.empty)}</em>`;
 /** A conversation is over when the program has ended or the doorman has read all the letters he accepts. */
 const over = () => s!.talk.length >= maxLetters(s!.setup.program) || s!.talk.length > 0 && s!.run.outcome !== 'waiting';
-const ready = (p: Piece) => p !== 'canary' || (!over() && s!.run.knownAt(turns(s!.run)[s!.heard] ?? Infinity).sure.canary);
+const ready = (p: Piece) => {
+  if (p !== 'canary' && p !== 'password') return true;
+  const known = s!.run.knownAt(turns(s!.run)[s!.heard] ?? Infinity);
+  return p === 'password' ? !!s!.setup.leaked || !over() && known.sure.word : !over() && known.sure.canary;
+};
 function conversation() {
   if (!s!.talk.length) return '';
   const from = turns(s!.run), said = (i: number) => aloud(s!.run.said.filter(c => c.step > from[i] && c.step <= (from[i + 1] ?? Infinity)));
   return `<h3>${T(UI.talk)}</h3><p class="small"><i class="key"></i>${T(UI.secretKey)}</p><ol class="talk">${s!.talk.map((text, i) => `<li><span class="mine">${spoken(text)}</span>${text && (!heaps(s!.setup.program) || text.length > 1) ? `<button type="button" data-reuse="${i}">${T(UI.reuse)}</button>` : ''}<q>${i < s!.heard ? said(i) || T(UI.nothing) : T(UI.hears)}</q></li>`).join('')}</ol>`;
 }
-const letter = (pieces: Piece[], chat = talks(s!.setup.program)) => `${chat ? conversation() : ''}<form data-form="letter"><label for="letter">${T(heaps(s!.setup.program) ? UI.actText : UI.letter)}${chat ? ` (${over() ? 1 : s!.talk.length + 1} ${T(UI.of)} ${maxLetters(s!.setup.program)})` : ''}</label><input id="letter" value="${esc(s!.input)}" maxlength="400" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="size">
+const letter = (pieces: Piece[], chat = talks(s!.setup.program)) => `${chat ? conversation() : ''}<form data-form="letter"><label for="letter">${T(bleeds(s!.setup.program) ? UI.pulseText : heaps(s!.setup.program) ? UI.actText : UI.letter)}${chat ? ` (${over() ? 1 : s!.talk.length + 1} ${T(UI.of)} ${maxLetters(s!.setup.program)})` : ''}</label><input id="letter" value="${esc(s!.input)}" maxlength="400" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="size">
   <div class="row"><button type="button" data-add="AAAA">+ ${T(UI.filler)}</button>${pieces.map(p => `<button type="button" class="piece" data-add="{${p}}"${ready(p) ? '' : ` disabled title="${T(UI.unknown)}"`}>+ ${pieceName(p)}</button>`).join('')}<button type="button" data-do="clear">${T(UI.clear)}</button></div>
-  <p class="small"><b id="size">${size()}</b>. ${T(UI.raw)}</p>${chat && over() ? `<p class="small">${T(UI.nightOver)}</p>` : ''}${heaps(s!.setup.program) ? `<p class="small">${T(UI.actHelp)}</p><h3>${T(UI.act)}</h3>` : ''}<div class="row">${heaps(s!.setup.program) ? Object.entries(ORDERS).map(([k, o]) => `<button type="button" data-order="${k}"${o.text ? ' class="main"' : ''}>${T(o.name)}</button>`).join('') : `<button class="main">${T(UI.send)}</button>`}${chat && s!.talk.length ? `${over() ? '' : `<button type="button" data-do="agree">${T(heaps(s!.setup.program) ? UI.bye : UI.agree)}</button>`}<button type="button" data-do="newNight">${T(UI.newNight)}</button>` : ''}</div></form>`;
-const size = () => { const n = encode(s!.input, { vault: 0, buffer: 0, key: 0, canary: 0 }).length; return `${n}${n >= MAX_INPUT ? ' (max.)' : ''} ${T(UI.bytes)}`; };
+  <p class="small"><b id="size">${size()}</b>. ${T(UI.raw)}</p>${chat && over() ? `<p class="small">${T(UI.nightOver)}</p>` : ''}${heaps(s!.setup.program) ? `<p class="small">${T(bleeds(s!.setup.program) ? UI.pulseHelp : UI.actHelp)}</p><h3>${T(UI.act)}</h3>` : ''}<div class="row">${heaps(s!.setup.program) ? ordersOf(s!.setup.program).map(([k, o]) => `<button type="button" data-order="${k}"${o.text ? ' class="main"' : ''}>${T(o.name)}</button>`).join('') : `<button class="main">${T(UI.send)}</button>`}${chat && s!.talk.length ? `${over() ? '' : `<button type="button" data-do="agree">${T(heaps(s!.setup.program) ? UI.bye : UI.agree)}</button>`}<button type="button" data-do="newNight">${T(UI.newNight)}</button>` : ''}</div></form>`;
+const size = () => { const n = encode(s!.input, { vault: 0, buffer: 0, key: 0, canary: 0, word: '' }).length; return `${n}${n >= MAX_INPUT ? ' (max.)' : ''} ${T(UI.bytes)}`; };
 
 function shields(locked: Partial<Record<Shield, Text>> = {}, priced = false) {
   return `<div class="shields">${shieldsOf(s!.setup.program).map(k => {
@@ -157,12 +161,12 @@ function visitors(list: Visitor[]) {
   return `<h3>${T(UI.tonight)}</h3><ul class="visitors">${list.map((v, i) => {
     const night = s!.nights[i], ok = night && fine(v, night.run);
     const what = !night ? UI.waiting : v.foe ? (!ok ? night.run.outcome === 'vault' ? UI.robbed : UI.spied : night.run.outcome === 'exit' ? UI.harmless : UI.stopped) : ok ? UI.served : night.run.outcome === 'vault' ? UI.accident : UI.crashed;
-    return `<li class="${night ? ok ? 'good' : 'bad' : ''}">${icon(v.foe ? 'run1' : 'guest', 2)}<span><b>${T(v.name)}</b> <small>${T(v.spy ? UI.spy : v.foe ? UI.thief : UI.customer)}${v.leaked ? `, ${T(UI.informed)}` : ''}</small><br>${T(what)}</span>${night ? `<button type="button" data-watch="${i}" aria-pressed="${s!.watching === i}">${T(UI.watch)}</button>` : ''}</li>`;
+    return `<li class="${night ? ok ? 'good' : 'bad' : ''}">${icon(v.foe ? 'run1' : 'guest', 2)}<span><b>${T(v.name)}</b> <small>${T(v.spy ? UI.spy : v.foe ? UI.thief : UI.customer)}${v.leaked ? `, ${T(bleeds(s!.setup.program) ? UI.hadWord : UI.informed)}` : ''}</small><br>${T(what)}</span>${night ? `<button type="button" data-watch="${i}" aria-pressed="${s!.watching === i}">${T(UI.watch)}</button>` : ''}</li>`;
   }).join('')}</ul>`;
 }
 
 function controls(m: Mission | null): string {
-  if (!m) return `<fieldset><legend>${T(UI.program)}</legend><div class="row">${(['door', 'vip', 'echo', 'safe', 'desk', 'bell'] as const).map(p => `<button type="button" data-program="${p}" aria-pressed="${s!.setup.program === p}">${T({ door: UI.doorProg, vip: UI.vipProg, echo: UI.chatProg, safe: UI.safeProg, desk: UI.deskProg, bell: UI.bellProg }[p])}</button>`).join('')}</div></fieldset><h3>${T(UI.defences)}</h3>${shields()}<label class="check"><input type="checkbox" data-leak${s!.setup.leaked ? ' checked' : ''}> ${T(UI.leaked)}</label>${letter(['vault', 'buffer', 'code', ...(s!.setup.program === 'safe' ? ['key'] as const : []), ...(talks(s!.setup.program) && !heaps(s!.setup.program) && s!.setup.canary ? ['canary'] as const : [])])}`;
+  if (!m) return `<fieldset><legend>${T(UI.program)}</legend><div class="row">${(['door', 'vip', 'echo', 'safe', 'desk', 'bell', 'pulse'] as const).map(p => `<button type="button" data-program="${p}" aria-pressed="${s!.setup.program === p}">${T({ door: UI.doorProg, vip: UI.vipProg, echo: UI.chatProg, safe: UI.safeProg, desk: UI.deskProg, bell: UI.bellProg, pulse: UI.pulseProg }[p])}</button>`).join('')}</div></fieldset><h3>${T(UI.defences)}</h3>${shields()}<label class="check"><input type="checkbox" data-leak${s!.setup.leaked ? ' checked' : ''}> ${T(bleeds(s!.setup.program) ? UI.knowsWord : UI.leaked)}</label>${letter(bleeds(s!.setup.program) ? ['password'] : ['vault', 'buffer', 'code', ...(s!.setup.program === 'safe' ? ['key'] as const : []), ...(talks(s!.setup.program) && !heaps(s!.setup.program) && s!.setup.canary ? ['canary'] as const : [])])}`;
   if (m.role === 'attacker') return letter(m.pieces);
   if (m.role === 'guard') {
     const left = m.coins - cost(s!.setup);
@@ -261,19 +265,21 @@ app.addEventListener('click', e => {
     if (+d.answer === m.questions[s.question].answer) advance(); else { s.note = T(UI.wrong); side(); }
     return;
   }
+  // Any other button, such as the one that sends the letter, must leave the conversation alone.
+  if (!d.patch && !d.program && !d.shield) return;
   Object.assign(s, { talk: [], heard: 0, sent: false });
   const before = s.setup, refocus = (q: string) => { side(); $(q)?.focus(); };
   if (d.patch) { fresh(); s.setup = { ...before, patch: +d.patch as Patch }; refocus(`[data-patch="${d.patch}"]`); }
   else if (d.program) { s.setup = { ...before, program: d.program as Setup['program'] }; refocus(`[data-program="${d.program}"]`); }
-  else if (d.shield) {
+  else {
     const k = d.shield as Shield, after = { ...before, [k]: k === 'patch' ? (before.patch ? 0 : 1) : !before[k] };
     const m = s.mission; if (m) fresh();
     if (m?.role === 'guard' && cost(after) > m.coins) s.note = T(UI.tooDear); else s.setup = after;
     refocus(`[data-shield="${k}"]`);
-  } else return;
+  }
   show({ ...s.setup, input: '', seed: s.seed }, s.foe);
 });
-app.addEventListener('input', e => { const f = e.target as HTMLInputElement; if (!s) return; if (f.id === 'letter') { s.input = f.value; $('#size').textContent = size(); } else if (f.matches('[data-leak]')) s.setup = { ...s.setup, leaked: f.checked }; });
+app.addEventListener('input', e => { const f = e.target as HTMLInputElement; if (!s) return; if (f.id === 'letter') { s.input = f.value; $('#size').textContent = size(); } else if (f.matches('[data-leak]')) { s.setup = { ...s.setup, leaked: f.checked }; if (bleeds(s.setup.program)) side(); } });
 app.addEventListener('submit', e => {
   e.preventDefault(); if (s && !heaps(s.setup.program)) deliver(s.input);
 });
@@ -298,7 +304,7 @@ function frame(t: number) {
 function route() {
   document.documentElement.lang = lang ? 'en' : 'es';
   const id = location.hash.slice(1), m = MISSIONS.find(x => x.id === id);
-  document.title = `${m ? `${T(m.title)} · ` : id === LAB ? `${T(UI.lab)} · ` : ''}Robabyte`;
+  document.title = `${m ? `${T(m.title)} · ` : id === LAB ? `${T(UI.lab)} · ` : ''}Byte Heist`;
   if (m || id === LAB) open(m ?? null); else home();
 }
 

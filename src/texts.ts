@@ -1,5 +1,5 @@
 // All the words of the interface, always [Spanish, English].
-import { heaps, type Event, type EventKind, type Program, type SlotKind } from './machine.ts';
+import { bleeds, heaps, type Event, type EventKind, type Program, type SlotKind } from './machine.ts';
 import type { Role, Shield, Text } from './missions.ts';
 
 export type Lens = 'story' | 'attacker' | 'analyst' | 'coder';
@@ -162,6 +162,18 @@ export const VOICE: Record<EventKind, Record<Lens, Text>> = {
     analyst: ['ALERTA: uso de memoria después de liberarla, en {a}.', 'ALERT: use of memory after it was freed, at {a}.'],
     coder: ['Se usa un puntero colgante: {a} ya no es lo que dice su tipo.', 'A dangling pointer is used: {a} is no longer what its type says.'],
   },
+  overread: {
+    story: ['Letras recibidas: {n}. Le han pedido más, así que sigue leyendo.', 'Letters received: {n}. He was asked for more, so he keeps reading.'],
+    attacker: ['Se ha creído mi número. A partir de aquí, lo que lee no es mío.', 'He believed my number. From here on, what he reads is not mine.'],
+    analyst: ['ALERTA: lectura más allá de lo recibido (bytes: {n}), en {a}.', 'ALERT: read past what was received (bytes: {n}), at {a}.'],
+    coder: ['say(note, claimed): claimed es mayor que received, que vale {n}. Nadie lo comprueba.', 'say(note, claimed): claimed is greater than received, which is {n}. Nobody checks.'],
+  },
+  login: {
+    story: ['La contraseña es correcta. El portero va a la caja.', 'The password is right. The doorman goes to the vault.'],
+    attacker: ['La contraseña me la ha dicho él.', 'He told me the password himself.'],
+    analyst: ['Contraseña correcta. Por sí sola, esta línea parece normal.', 'Correct password. On its own, this line looks normal.'],
+    coder: ['login() no tiene ningún fallo: la contraseña coincide.', 'login() has no bug: the password matches.'],
+  },
   exit: {
     story: ['Cliente atendido. ¡El siguiente!', 'Customer served. Next!'],
     attacker: ['Me han atendido como a uno más. No he conseguido nada.', 'They served me like anyone else. I got nothing.'],
@@ -213,6 +225,12 @@ export const VOICE: Record<EventKind, Record<Lens, Text>> = {
 };
 /** What the cloakroom tells in another way: it has lockers instead of a tower. {n} is the locker, or the letter in `write`. */
 const HEAP: Partial<Record<EventKind, Record<Lens, Text>>> = {
+  start: {
+    story: ['El portero abre el turno. Las taquillas son su memoria.', 'The doorman starts his shift. The lockers are his memory.'],
+    attacker: ['Todavía no han leído nada mío. Miro las taquillas.', 'They have read nothing of mine yet. I look at the lockers.'],
+    analyst: ['Proceso iniciado. Sin entrada externa todavía.', 'Process started. No outside input yet.'],
+    coder: ['_start llama a main(). El heap está en la página de datos.', '_start calls main(). The heap is in the data page.'],
+  },
   enter: {
     story: ['El portero abre el guardarropa: cuatro taquillas vacías.', 'The doorman opens the cloakroom: four empty lockers.'],
     attacker: ['Aquí cuentan las letras. Pero ¿cuentan las llaves?', 'They count letters here. But do they count keys?'],
@@ -286,6 +304,33 @@ const HEAP: Partial<Record<EventKind, Record<Lens, Text>>> = {
     coder: ['malloc() devolvió un puntero que no era suyo: la lista libre está rota.', 'malloc() returned a pointer that was not its own: the free list is broken.'],
   },
 };
+/** What changes in the replica of Heartbleed. The rest is told as in the cloakroom. */
+const PULSE: Partial<Record<EventKind, Record<Lens, Text>>> = {
+  enter: {
+    story: ['Tres taquillas ocupadas: tu nota, la ficha de otra clienta y la contraseña.', 'Three lockers taken: your note, another guest’s card and the password.'],
+    attacker: ['Mi nota está en la primera taquilla. ¿Qué habrá en las siguientes?', 'My note is in the first locker. What is in the next ones?'],
+    analyst: ['El programa atiende órdenes de alguien de fuera.', 'The program takes orders from an outsider.'],
+    coder: ['main() ha pedido tres bloques seguidos: note, guest y word.', 'main() asked for three blocks in a row: note, guest and word.'],
+  },
+  waiting: {
+    story: ['El portero espera. ¿Qué quieres hacer?', 'The doorman waits. What would you like to do?'],
+    attacker: ['Me toca. ¿Cuántas letras le digo que hay?', 'My turn. How many letters shall I say there are?'],
+    analyst: ['Proceso a la espera de la siguiente orden.', 'Process waiting for the next order.'],
+    coder: ['read_char() se bloquea hasta la próxima orden.', 'read_char() blocks until the next order.'],
+  },
+  leak: {
+    story: ['Lee en voz alta lo que hay en la taquilla {n}: {s}. Y no era tuyo.', 'He reads aloud what is in locker {n}: {s}. And it was not yours.'],
+    attacker: ['Ya estoy en la taquilla {n}: {s}. Apunto todo.', 'I am in locker {n} now: {s}. I write everything down.'],
+    analyst: ['ALERTA: salen datos de otro ({s}), leídos en {a}.', 'ALERT: someone else’s data gets out ({s}), read at {a}.'],
+    coder: ['say() ha pasado al bloque vecino, {a}. En C, nada lo impide.', 'say() has moved into the next block, {a}. In C, nothing stops it.'],
+  },
+  vault: {
+    story: ['¡La caja está abierta!', 'The vault is open!'],
+    attacker: ['Caja abierta, y con la contraseña buena.', 'Vault open, and with the right password.'],
+    analyst: ['INCIDENTE CONFIRMADO: la caja se abrió con la contraseña filtrada.', 'INCIDENT CONFIRMED: the vault was opened with a leaked password.'],
+    coder: ['open_vault() se llama desde login(), como estaba previsto. El fallo está en repeat().', 'open_vault() is called from login(), as intended. The bug is in repeat().'],
+  },
+};
 /** Sixteen letters exactly: what falls outside is the zero that closes the text. */
 export const ZERO: Record<Lens, Text> = {
   story: ['Caben las 16 letras, pero el punto final cae en el piso de arriba.', 'All 16 letters fit, but the full stop lands on the floor above.'],
@@ -303,6 +348,7 @@ export const SLOTS: Record<SlotKind, { tag: Text; what: Text }> = {
   locker: { tag: ['TAQUILLA', 'LOCKER'], what: ['Dieciséis bytes que se prestan y se devuelven.', 'Sixteen bytes that are lent and given back.'] },
   guest: { tag: ['FICHA', 'CARD'], what: ['Los datos de una visita registrada.', 'The details of a guest who checked in.'] },
   note: { tag: ['NOTA', 'NOTE'], what: ['Hasta 16 letras que ha escrito la visita.', 'Up to 16 letters written by the visitor.'] },
+  word: { tag: ['CLAVE', 'PASSWORD'], what: ['La contraseña de la caja.', 'The vault’s password.'] },
   free: { tag: ['LIBRE', 'FREE'], what: ['Devuelta. Se entregará a lo siguiente que haya que guardar.', 'Given back. It will go to the next thing that needs storing.'] },
   other: { tag: ['MAIN', 'MAIN'], what: ['Memoria de la función que llamó a esta.', 'Memory of the function that called this one.'] },
 };
@@ -312,20 +358,24 @@ export const SHIELDS: Record<Shield, { name: Text; real: string; what: Text; spr
   nx: { name: ['Candado', 'Padlock'], real: 'NX', what: ['Lo escrito en la torre no se puede ejecutar.', 'What is written in the tower cannot be run.'], sprite: 'lock' },
   aslr: { name: ['Niebla', 'Fog'], real: 'ASLR', what: ['Cada noche, las direcciones cambian de sitio.', 'Every night, the addresses move.'], sprite: 'fog' },
   late: { name: ['Cuarentena', 'Quarantine'], real: 'quarantine', what: ['Una taquilla vacía tarda en volver a usarse.', 'An empty locker takes a while to be used again.'], sprite: 'shield' },
+  rotate: { name: ['Contraseña nueva', 'New password'], real: 'rotation', what: ['La de ayer deja de servir.', 'Yesterday’s stops working.'], sprite: 'shield' },
   patch: { name: ['Arreglar el código', 'Fix the code'], real: 'i < 15', what: ['El programador cuenta las letras antes de escribir.', 'The programmer counts the letters before writing.'], sprite: 'tick' },
 };
 
 /** The same defences, said for the cloakroom where the words change. */
-export const shieldFor = (k: Shield, p: Program) => k === 'patch' && heaps(p) ? { ...SHIELDS.patch, real: 'guest = 0', what: ['El programador tira la llave al vaciar la taquilla.', 'The programmer throws away the key when clearing the locker.'] as Text }
+export const shieldFor = (k: Shield, p: Program) => k === 'patch' && bleeds(p) ? { ...SHIELDS.patch, real: 'claimed > received', what: ['El programador compara lo que le dicen con lo que llega.', 'The programmer compares what he is told with what arrives.'] as Text }
+  : k === 'patch' && heaps(p) ? { ...SHIELDS.patch, real: 'guest = 0', what: ['El programador tira la llave al vaciar la taquilla.', 'The programmer throws away the key when clearing the locker.'] as Text }
   : k === 'canary' && heaps(p) ? { ...SHIELDS.canary, what: ['Vigila las direcciones de vuelta, en la pila.', 'Watches the return addresses, on the stack.'] as Text }
   : k === 'nx' && heaps(p) ? { ...SHIELDS.nx, what: ['Lo guardado en una taquilla no se puede ejecutar.', 'What is stored in a locker cannot be run.'] as Text } : SHIELDS[k];
-export const shieldsOf = (p: Program) => (Object.keys(SHIELDS) as Shield[]).filter(k => k !== 'late' || heaps(p));
-export const voice = (p: Program, e: Event, lens: Lens): Text => (e.kind === 'overflow' && !e.byte ? ZERO : heaps(p) && HEAP[e.kind] || VOICE[e.kind])[lens];
+export const shieldsOf = (p: Program) => (Object.keys(SHIELDS) as Shield[]).filter(k => k === 'late' ? heaps(p) && !bleeds(p) : k !== 'rotate' || bleeds(p));
+export const voice = (p: Program, e: Event, lens: Lens): Text => (e.kind === 'overflow' && !e.byte ? ZERO : bleeds(p) && PULSE[e.kind] || heaps(p) && HEAP[e.kind] || VOICE[e.kind])[lens];
 /** What a visitor can do in the cloakroom, by the letter that orders it. */
 export const ORDERS: Record<string, { name: Text; text?: boolean }> = {
   e: { name: ['Registrarme', 'Check in'], text: true }, l: { name: ['Irme', 'Leave'] }, n: { name: ['Dejar una nota', 'Leave a note'], text: true },
   t: { name: ['Retirar mi nota', 'Take my note back'] }, r: { name: ['Leer mi nota', 'Read my note'] }, c: { name: ['Que me llame', 'Call me'] },
+  h: { name: ['Que lo repita', 'Repeat this'], text: true }, p: { name: ['Decir la contraseña', 'Say the password'], text: true },
 };
+export const ordersOf = (p: Program) => Object.entries(ORDERS).filter(([k]) => 'hp'.includes(k) === bleeds(p));
 
 export const UI = {
   tagline: ['Un robo dentro de un ordenador, letra a letra.', 'A robbery inside a computer, one letter at a time.'],
@@ -350,6 +400,7 @@ export const UI = {
   chatProg: ['Cotorra', 'Chatty'], safeProg: ['Cotorra y llave', 'Chatty, with key'],
   agree: ['Está bien', 'That’s right'], talk: ['La conversación', 'The conversation'], newNight: ['Otra noche', 'Another night'], reuse: ['Reutilizar', 'Reuse'], empty: ['Está bien', 'That’s right'], hears: ['Escuchando...', 'Listening...'], nothing: ['No dice nada más.', 'He says nothing else.'],
   nightOver: ['La próxima carta empieza otra noche, con otros secretos.', 'The next letter starts another night, with other secrets.'], letterOf: ['Carta', 'Letter'], secretKey: ['Amarillo: se le ha escapado.', 'Yellow: it slipped out.'], unknown: ['por averiguar', 'still unknown'], guess: ['sin confirmar', 'unconfirmed'], keyAt: ['la llave', 'the key'], canaryIs: ['el canario', 'the canary'], piece: ['El trozo de la llave', 'The key piece'], spied: ['Se ha llevado un secreto', 'Took a secret away'], spy: ['espía', 'spy'],
+  pulseProg: ['Heartbleed', 'Heartbleed'], pulseText: ['Número y letras, o la contraseña', 'Number and letters, or the password'], pulseHelp: ['Para que repita: «4:HOLA». Guarda 16 letras como mucho.', 'To make him repeat: “5:HELLO”. He keeps 16 letters at most.'], secrets: ['Secretos que conoces', 'Secrets you know'], wordIs: ['la contraseña', 'the password'], yesterday: ['la de ayer', 'yesterday’s'], hadWord: ['sabe la contraseña de ayer', 'knows yesterday’s password'], knowsWord: ['El ladrón sabe la contraseña de ayer', 'The thief knows yesterday’s password'],
   deskProg: ['Guardarropa VIP', 'VIP cloakroom'], bellProg: ['Guardarropa', 'Cloakroom'], act: ['¿Qué haces?', 'What do you do?'], actText: ['Tu nombre o tu nota', 'Your name or your note'], actHelp: ['Registrarse admite 11 letras y una nota, 16. Lo que sobra se ignora.', 'Checking in takes 11 letters and a note, 16. The rest is ignored.'],
   bye: ['Despedirme', 'Say goodbye'], lockers: ['Las cuatro taquillas', 'The four lockers'], never: ['Sin estrenar', 'Never used'], keyOf: ['llave', 'key'], oldKey: ['llave vieja', 'old key'], keysKey: ['Amarillo: llave en uso. Rojo: llave que ya no debería tener.', 'Yellow: key in use. Red: a key he should no longer have.'], pickLocker: ['Pulsa una taquilla para saber qué guarda.', 'Click a locker to see what it holds.'],
   cloakroom: ['El guardarropa: el heap del programa. Pulsa una taquilla.', 'The cloakroom: the program’s heap. Click a locker.'], noteAt: ['tu nota', 'your note'], pointers: ['Los punteros del programa', 'The program’s pointers'], pastFree: ['ya no es suya', 'no longer its own'],
@@ -367,8 +418,9 @@ export const UI = {
 export const REPORT = {
   title: ['Informe de incidente', 'Incident report'], verdict: ['Veredicto', 'Verdict'], input: ['Entrada recibida (hex)', 'Input received (hex)'], defences: ['Defensas activas', 'Active defences'], none: ['ninguna', 'none'], timeline: ['Cronología', 'Timeline'], class: ['Clasificación', 'Classification'], advice: ['Recomendación', 'Recommendation'],
   fixLeak: ['Cerrar siempre el texto con un cero, dentro del límite. Lo que ha salido ya no es secreto: hay que reiniciar el proceso para cambiarlo.', 'Always close the text with a zero, within the limit. What got out is no longer secret: restart the process to change it.'],
+  fixBleed: ['Descartar el mensaje si dice traer más letras de las que han llegado. Y dar por robado todo lo que había en esa memoria: hay que cambiar las contraseñas y las claves.', 'Discard the message if it claims more letters than arrived. And treat everything in that memory as stolen: passwords and keys must be changed.'],
   fixFree: ['Poner el puntero a cero al liberar la memoria, en todos los sitios donde se libera. La cuarentena y ASLR lo dificultan, pero no lo arreglan.', 'Set the pointer to zero when freeing memory, everywhere it is freed. Quarantine and ASLR make it harder, but they do not fix it.'],
   fix: ['Comprobar el tamaño antes de escribir en name[]. Las defensas ayudan, pero no sustituyen al arreglo.', 'Check the size before writing to name[]. Defences help, but they do not replace the fix.'],
   ok: ['Nada que corregir en esta ejecución.', 'Nothing to correct in this run.'],
-  simulated: ['Ejecución en el ordenador simulado de Robabyte.', 'Run on Robabyte’s simulated computer.'],
+  simulated: ['Ejecución en el ordenador simulado de Byte Heist.', 'Run on Byte Heist’s simulated computer.'],
 } satisfies Record<string, Text>;

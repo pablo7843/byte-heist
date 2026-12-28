@@ -39,8 +39,9 @@ PROGRAMS = {
     "echo": ("echo.c", "strong", [], []), "safe": ("echo.c", "strong", [], ["-DKEY"]),
     # Nothing in the cloakroom keeps an array on the stack: a canary would change nothing, so there is one build.
     "desk": ("desk.c", None, ["-DVIP"], ["-DHEAP"]), "bell": ("desk.c", None, [], ["-DHEAP"]),
+    "pulse": ("pulse.c", None, [], ["-DHEAP"]),
 }
-DATA = {"__stack_chk_guard", "guest", "note", "heap", "quarantine"}
+DATA = {"__stack_chk_guard", "guest", "note", "heap", "quarantine", "word", "password"}
 
 
 def build(tmp, program, canary, patch):
@@ -67,7 +68,7 @@ def build(tmp, program, canary, patch):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor() as pool:
         built = dict(pool.map(lambda v: build(tmp, *v), [(p, c, n) for p, c, n in itertools.product(PROGRAMS, [0, 1], range(4)) if PROGRAMS[p][1] or not c]))
-    sources = {name: (HERE / name).read_text(encoding="utf-8") for name in ("door.c", "echo.c", "desk.c")}
+    sources = {name: (HERE / name).read_text(encoding="utf-8") for name in ("door.c", "echo.c", "desk.c", "pulse.c")}
     target = HERE.parent / "src" / "programs.json"
     target.write_text(json.dumps({"sources": sources, "builds": built}, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
     print(len(built), "programs,", target.stat().st_size, "bytes")

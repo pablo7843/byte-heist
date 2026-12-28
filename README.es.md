@@ -1,4 +1,4 @@
-# Robabyte
+# Byte Heist
 
 **Un robo dentro de un ordenador, letra a letra.** Un juego 2D en pixel art sobre fallos de memoria reales, en la pila y en el heap: roba el programa, defiéndelo, investígalo o arréglalo.
 
@@ -14,10 +14,10 @@ Un portero apunta los nombres de las visitas sin contar las letras. La torre es 
 
 | Bando | Qué haces |
 | --- | --- |
-| **Ataque** (12 misiones) | Escribir la carta que abre la caja: cambiar una variable vecina, secuestrar la dirección de retorno, inyectar código, filtrar el canario, filtrar una dirección, encadenar trozos del programa (ROP), usar memoria ya liberada |
-| **Defensa** (5) | Gastar pocas monedas en un canario, memoria no ejecutable (NX), direcciones aleatorias (ASLR), una cuarentena para la memoria liberada o en arreglar el fallo, sin perder clientes |
-| **Análisis** (4) | Rebobinar una grabación, encontrar el instante exacto en que se torció y distinguir una caída de un ataque |
-| **Código** (3) | Tres arreglos que compilan. Solo uno aguanta |
+| **Ataque** (13 misiones) | Escribir la carta que abre la caja: cambiar una variable vecina, secuestrar la dirección de retorno, inyectar código, filtrar el canario, filtrar una dirección, encadenar trozos del programa (ROP), usar memoria ya liberada, hacer que un servidor lea en voz alta sus secretos |
+| **Defensa** (6) | Gastar pocas monedas en un canario, memoria no ejecutable (NX), direcciones aleatorias (ASLR), una cuarentena para la memoria liberada, una contraseña nueva o en arreglar el fallo, sin perder clientes |
+| **Análisis** (5) | Rebobinar una grabación, encontrar el instante exacto en que se torció y distinguir una caída de un ataque |
+| **Código** (4) | Tres arreglos que compilan. Solo uno aguanta |
 
 También hay un laboratorio sin reglas.
 
@@ -43,6 +43,18 @@ El tercer portero sí cuenta las letras. Lleva un guardarropa, que es el heap de
 - Con la llave vieja de una ficha, llama al número que haya puesto una nota.
 
 Ninguna letra se escribe fuera de su sitio, así que el canario no tiene nada que vigilar. Liberar dos veces también corrompe la lista de taquillas libres, y eso tampoco está guionizado.
+
+## Un Heartbleed en pequeño
+
+![¿Sigues ahí?: el portero sigue leyendo en las taquillas de al lado](docs/bleed.jpg)
+
+El cuarto programa copia un fallo real: Heartbleed, [CVE-2014-0160](https://nvd.nist.gov/vuln/detail/CVE-2014-0160). Para probar que sigue despierto, el portero repite lo que le digas. Tú le dices cuántas letras hay y él se lo cree: pídele `40:A` y leerá tu letra, la ficha de otra clienta y la contraseña de la caja.
+
+- No se escribe nada ni se salta a ningún sitio, así que el canario, NX y ASLR ni se enteran.
+- El arreglo bueno hace lo mismo que [el de OpenSSL](https://github.com/openssl/openssl/commit/96db9023b881d7cd9f379b0c154650d6c108e9a3): si el mensaje dice traer más de lo que ha llegado, se descarta en silencio.
+- Con el parche no basta. Una contraseña que se filtró ayer sigue abriendo la caja hasta que alguien la cambia.
+
+Es una réplica del error, no del protocolo: no hay TLS, el tamaño ocupa un byte en vez de dos y los secretos están justo al lado del mensaje. En un servidor real había que preguntar muchas veces y ver qué salía.
 
 ## Cuatro puntos de vista
 
@@ -85,10 +97,10 @@ cd core && cargo test    # el procesador
 
 | | |
 | --- | --- |
-| `programs/` | Los tres programas vulnerables en C y sus 40 versiones |
+| `programs/` | Los cuatro programas vulnerables en C y sus 44 versiones |
 | `core/` | El procesador, en Rust compilado a WebAssembly (sin dependencias) |
 | `src/machine.ts` | Ejecuta un programa y encuentra los momentos que importan |
-| `src/missions.ts` | Las veinticuatro misiones |
+| `src/missions.ts` | Las veintiocho misiones |
 | `src/scene.ts` | La torre y el guardarropa, en un canvas |
 | `src/lenses.ts` | Los cuatro puntos de vista |
 
@@ -99,6 +111,6 @@ Volver atrás en el tiempo es ejecutar otra vez desde el principio: la máquina 
 1. ~~Desbordamiento de pila, tres defensas y cuatro puntos de vista~~
 2. ~~Saltarse las defensas: filtrar una dirección y encadenar trozos del programa (ROP)~~
 3. ~~Heap: usar memoria que ya se había liberado~~
-4. Una réplica en pequeño de una vulnerabilidad real y conocida
+4. ~~Una réplica en pequeño de una vulnerabilidad real y conocida (Heartbleed)~~
 
 Licencia MIT. La fuente `PC Sec Head` usa la [SIL Open Font License](src/fonts/pcsec-head-OFL.txt).
