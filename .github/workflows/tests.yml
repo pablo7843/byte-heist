@@ -22,7 +22,9 @@ jobs:
       - run: npm test
       - run: rustup target add wasm32-unknown-unknown && npm run core
       - run: npm test
-      - run: npm run build
+      - run: npm run build -- --base=/byte-heist/
+      - uses: actions/upload-artifact@v4
+        with: { name: demo, path: dist }
   programs:
     runs-on: ubuntu-latest
     steps:
@@ -32,3 +34,23 @@ jobs:
       - run: pip install -r programs/requirements.txt && python programs/build.py
       - name: The committed programs match their C source
         run: git diff --exit-code src/programs.json
+  # The demo lives on GitHub Pages, served from the gh-pages branch.
+  demo:
+    needs: [core, web, programs]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: demo, path: dist }
+      - run: |
+          touch dist/.nojekyll
+          git config user.name github-actions
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git checkout --orphan gh-pages
+          git rm -rfq --cached .
+          git --work-tree=dist add -A
+          git commit -qm "demo: ${GITHUB_SHA::7}"
+          git push -f origin gh-pages

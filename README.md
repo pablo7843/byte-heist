@@ -2,7 +2,7 @@
 
 **A robbery inside a computer, one letter at a time.** A 2D pixel art game about real memory bugs, on the stack and on the heap: rob the program, defend it, investigate it or fix it.
 
-[Español](README.es.md)
+**[Play it in your browser](https://pablo7843.github.io/byte-heist/)** · [Español](README.es.md)
 
 ![The Trojan horse mission from the developer's point of view](docs/trojan.jpg)
 

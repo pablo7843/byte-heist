@@ -2,7 +2,7 @@
 
 **Un robo dentro de un ordenador, letra a letra.** Un juego 2D en pixel art sobre fallos de memoria reales, en la pila y en el heap: roba el programa, defiéndelo, investígalo o arréglalo.
 
-[English](README.md)
+**[Juega en el navegador](https://pablo7843.github.io/byte-heist/)** · [English](README.md)
 
 ![La misión del caballo de Troya desde el punto de vista del informático](docs/trojan.jpg)
 
