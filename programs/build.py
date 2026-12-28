@@ -1,0 +1,61 @@
+"""Compiles every version of the program for RISC-V and packs them into src/programs.json.
+
+Only needed when the C code changes:  pip install -r programs/requirements.txt && python programs/build.py
+"""
+import base64, itertools, json, pathlib, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+from elftools.elf.elffile import ELFFile
+
+HERE = pathlib.Path(__file__).parent
+ZIG = [sys.executable, "-m", "ziglang"]
+FLAGS = ("--target=riscv32-unknown-elf -march=rv32im -mabi=ilp32 -mcmodel=medany -mno-relax -O1 -g "
+         "-fno-omit-frame-pointer -fno-inline -fno-builtin -ffreestanding -Wall -Werror").split()
+
+
+def run(*args):
+    subprocess.run([*ZIG, *map(str, args)], check=True)
+
+
+def lines(elf):
+    """Address -> [file, line], only where the line changes."""
+    table = {}
+    dwarf = elf.get_dwarf_info()
+    for unit in dwarf.iter_CUs():
+        program = dwarf.line_program_for_CU(unit)
+        files = program["file_entry"]
+        base = 0 if program["version"] >= 5 else 1
+        for entry in program.get_entries():
+            state = entry.state
+            if state and not state.end_sequence and state.line:
+                name = files[state.file - base].name.decode()
+                table[state.address] = [pathlib.PurePath(name).name, state.line]
+    return sorted([address, *where] for address, where in table.items())
+
+
+def build(tmp, vip, canary, patch):
+    key = f"{'vip' if vip else 'door'}-{'canary' if canary else 'plain'}-{patch}"
+    out = pathlib.Path(tmp) / key
+    guard = ["-fstack-protector-all"] if canary else []
+    run("clang", "-c", *FLAGS, *guard, f"-DPATCH={patch}", *(["-DVIP"] if vip else []), HERE / "door.c", "-o", f"{out}.d.o")
+    run("clang", "-c", *FLAGS, HERE / "rt.c", "-o", f"{out}.r.o")
+    run("ld.lld", "-m", "elf32lriscv", "--no-relax", "-T", HERE / "link.ld", f"{out}.d.o", f"{out}.r.o", "-o", f"{out}.elf")
+    with open(f"{out}.elf", "rb") as file:
+        elf = ELFFile(file)
+        section = lambda name: elf.get_section_by_name(name)
+        symbols = {s.name: s["st_value"] for s in section(".symtab").iter_symbols()
+                   if s["st_info"]["type"] == "STT_FUNC" or s.name == "__stack_chk_guard"}
+        return key, {
+            "text": base64.b64encode(section(".text").data()).decode(),
+            "data": base64.b64encode(section(".data").data()).decode(),
+            "symbols": dict(sorted(symbols.items(), key=lambda s: s[1])),
+            "lines": lines(elf),
+        }
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor() as pool:
+        built = dict(pool.map(lambda v: build(tmp, *v), itertools.product([0, 1], [0, 1], range(4))))
+    source = (HERE / "door.c").read_text(encoding="utf-8")
+    target = HERE.parent / "src" / "programs.json"
+    target.write_text(json.dumps({"source": source, "builds": built}, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
+    print(len(built), "programs,", target.stat().st_size, "bytes")

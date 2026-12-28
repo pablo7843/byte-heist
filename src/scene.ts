@@ -1,0 +1,114 @@
+// The stage: the stack as a tower, the processor as a doorman, the input as a letter painted red.
+import { bake, C, P, rng } from './kit.ts';
+import { hex, type Event, type Moment, type Run } from './machine.ts';
+import { SLOTS } from './texts.ts';
+
+export const W = 336, H = 208;
+const GROUND = 190, FLOOR = 13, TX = 126, TW = 92, VX = 292;
+export interface View { run: Run; moment: Moment; event: Event; read: number; selected: number; lang: 0 | 1; foe: boolean; still: boolean }
+
+const sky = () => bake(W, H, p => {
+  const R = rng(11);
+  ['#0a0d1c', '#0e1328', '#141b38', '#1d2648', '#2a3158'].forEach((c, i) => { const h = Math.ceil(GROUND / 5); p.r(0, i * h, W, h, c); if (i) { p.dots(0, i * h - 3, W, 3, c); p.dots(0, i * h - 6, W, 3, c, 4); } });
+  for (let i = 0; i < 70; i++) p.r(R() * W, R() * 110, 1, 1, R() > 0.7 ? '#cfd8ff' : '#5a6699');
+  p.disc(40, 32, 11, '#f0e6b4'); p.disc(36, 29, 9, '#0e1328');
+  for (const [min, max, col, win] of [[40, 90, '#121a33', '#2b3966'], [16, 50, '#18223f', '#d8a657']] as [number, number, string, string][])
+    for (let x = -4; x < W;) {
+      const w = 13 + Math.floor(R() * 18), h = min + Math.floor(R() * (max - min)), y = GROUND - h;
+      p.r(x, y, w, h, col); if (R() > 0.6) p.r(x + w / 2, y - 6, 1, 6, col);
+      for (let j = y + 4; j < GROUND - 4; j += 5) for (let i = x + 3; i < x + w - 3; i += 4) if (R() < 0.22) p.r(i, j, 2, 2, win);
+      x += w + Math.floor(R() * 3);
+    }
+  // Street lamp: it keeps the visitor readable against the city
+  for (let y = 0; y < 34; y++) p.dots(16 - y / 2.4, GROUND - 34 + y, y / 1.2 + 4, 1, '#8a7d3a', y % 2 ? 2 : 3);
+  p.r(0, GROUND - 38, 2, 38, '#4a5896'); p.r(0, GROUND - 38, 20, 2, '#4a5896'); p.r(14, GROUND - 36, 8, 2, C.y);
+  p.r(0, GROUND, W, H - GROUND, '#0b0f1e'); p.r(0, GROUND, W, 2, '#3a4675');
+  for (let i = 0; i < W; i += 12) p.r(i + 3, GROUND + 8, 6, 1, '#1d2747');
+});
+
+const printable = (b: number) => b > 32 && b < 127;
+/** Top edge of a floor; floor 0 is at street level. */
+export const floorY = (i: number) => GROUND - 5 - (i + 1) * FLOOR;
+export function floorAt(run: Run, x: number, y: number) {
+  const i = Math.floor((GROUND - 5 - y) / FLOOR);
+  return x > TX - 46 && x < TX + TW + 24 && i >= 0 && i < run.slots.length ? i : -1;
+}
+
+export class Scene {
+  private p: P; private sky = sky(); private x = TX + TW + 6; private y = GROUND; private door = 0; private since = 0; private kind = '';
+  constructor(canvas: HTMLCanvasElement) { canvas.width = W; canvas.height = H; this.p = new P(canvas.getContext('2d')!); }
+
+  draw(v: View, t: number, dt: number) {
+    const { p } = this, { run, event, moment } = v, k = event.kind, n = run.slots.length, stackBase = run.stackTop - 0x1000;
+    if (k !== this.kind) { this.kind = k; this.since = 0; } else this.since += dt;
+    const s = this.since, blink = !v.still && Math.floor(t * 5) % 2 === 0, ease = v.still ? 1 : 1 - Math.exp(-14 * dt);
+    p.img(this.sky);
+
+    // Vault building
+    const open = k === 'vault'; this.door += ((open ? 1 : 0) - this.door) * (v.still ? 1 : 1 - Math.exp(-6 * dt));
+    p.box(VX - 32, GROUND - 74, 70, 74, '#26305a', '#4a5896', '#1a2142'); p.r(VX - 36, GROUND - 78, 78, 5, '#4a5896'); p.r(VX - 36, GROUND - 78, 78, 1, '#8090d0');
+    p.tc(v.lang ? 'VAULT' : 'CAJA', VX + 3, GROUND - 69, C.y);
+    p.disc(VX + 3, GROUND - 31, 24, C.k); p.disc(VX + 3, GROUND - 31, 22, open ? '#5a3a12' : '#0b0f1e');
+    if (this.door > 0.2) { for (let i = 0; i < 6; i++) p.box(VX - 14 + i * 6, GROUND - 18, 7, 4, C.a, C.A); for (let i = 0; i < 4; i++) p.box(VX - 8 + i * 6, GROUND - 22, 7, 4, C.a, C.y); }
+    const sx = 1 - this.door * 0.8, dx = VX + 3 - this.door * 22;
+    p.disc(dx, GROUND - 31, 21, '#5a689f', sx); p.disc(dx, GROUND - 31, 17, '#7f8dc4', sx); p.disc(dx, GROUND - 31, 7, '#39457a', sx);
+    p.r(dx - 9 * sx, GROUND - 32, 18 * sx, 2, C.y); p.r(dx - 1, GROUND - 40, 2, 18, C.y);
+    if (open && !v.still) for (let i = 0; i < 14; i++) { const u = (s * 0.9 + i / 14) % 1, a = i * 2.4; p.r(VX + 3 + Math.cos(a) * u * 34, GROUND - 32 - Math.sin(u * Math.PI) * 38 + u * 20, 2, 2, i % 3 ? C.y : C.A); }
+
+    // Visitor and the part of the letter still to be read
+    const left = run.bytes.subarray(v.read, v.read + 7);
+    p.spr(v.foe ? (left.length && !v.still && Math.floor(t * 4) % 2 ? 'run2' : 'run1') : 'guest', 8, GROUND - 17);
+    left.forEach((b, i) => { const x = 27 + i * 9, y = GROUND - 11; p.box(x, y, 9, 10, C.w); if (printable(b)) p.t(String.fromCharCode(b), x + 3, y + 3, v.foe ? C.R : C.C); else p.dots(x + 2, y + 2, 5, 6, v.foe ? C.R : C.C); });
+    if (run.bytes.length > v.read + 7) p.t(`+${run.bytes.length - v.read - 7}`, 28, GROUND - 19, C.w);
+
+    // Tower
+    const top = floorY(n - 1);
+    p.box(TX - 4, top - 6, TW + 8, 7, '#4a5896', '#8090d0'); p.r(TX + TW / 2, top - 18, 1, 12, '#8090d0'); p.r(TX + TW / 2 - 1, top - 20, 3, 3, ['alarm', 'vault'].includes(k) && blink ? C.r : '#5a2030');
+    p.r(TX - 1, top, TW + 2, n * FLOOR + 5, C.k);
+    run.slots.forEach((slot, i) => {
+      const y = floorY(i), at = slot.addr - stackBase, chosen = i === v.selected, key = slot.kind === 'return', own = slot.kind !== 'other';
+      const red = [0, 1, 2, 3].filter(j => moment.origin[at + j]).length;
+      p.r(TX, y, TW, FLOOR - 1, own ? '#26305a' : '#171e3a'); p.r(TX, y, TW, 1, own ? '#3c4a82' : '#232c52');
+      for (let j = 0; j < 4; j++) {
+        const b = moment.stack[at + j], mine = moment.origin[at + j] > 0, wx = TX + 5 + j * 21, fresh = event.addr === slot.addr + j && 'write overflow vip canary saved return'.includes(k);
+        p.r(wx, y + 2, 19, 9, fresh ? C.w : mine ? C.r : '#0b0f1e'); p.r(wx + 1, y + 3, 17, 7, mine ? '#7a1424' : slot.kind === 'canary' ? '#4a3d10' : own ? '#182044' : '#10162c');
+        const ink = mine ? '#ffd0d6' : slot.kind === 'canary' ? C.y : b ? '#a9b8f0' : '#3c4a82';
+        if (printable(b) && (mine || slot.kind === 'name')) p.t(String.fromCharCode(b), wx + 8, y + 4, ink); else p.t(hex(b, 2), wx + 6, y + 4, ink);
+      }
+      const tag = SLOTS[slot.kind].tag[v.lang], first = run.slots.findIndex(o => o.kind === slot.kind) === i, wide = tag.length * 4 + 5;
+      if (first || slot.kind !== 'name') { p.box(TX - 5 - wide, y + 1, wide, 10, red ? '#7a1424' : key ? '#5a4312' : '#1d2648'); p.t(tag, TX - 2 - wide, y + 4, red ? C.w : key || slot.kind === 'canary' ? C.y : '#a9b8f0'); }
+      if (chosen) p.frame(TX - 1, y - 1, TW + 2, FLOOR + 1, C.c);
+      if (slot.kind === 'canary') {
+        const flown = k === 'alarm', cy = flown && !v.still ? y - 2 - Math.min(s * 40, y - 24) : y + 1;
+        p.spr(flown && Math.floor(t * 8) % 2 ? 'canary2' : 'canary', TX + TW + 2 + (flown ? Math.sin(s * 5) * 4 : 0), cy, { ink: red && !flown ? C.r : C.k });
+        if (flown) p.t('!', TX + TW + 17, cy + 1, blink ? C.r : C.y, 2);
+      }
+    });
+    if (run.setup.nx) { p.spr('lock', TX + TW / 2 - 5, top - 17, { col: C.a }); }
+    if (run.setup.aslr) for (let i = 0; i < 4; i++) { const y = GROUND - 9 + i * 3, x = TX - 24 + i * 9 + (v.still ? 0 : Math.sin(t * 0.7 + i) * 7); p.dots(x, y, 104, 4, '#c3cdf5'); p.dots(x + 9, y - 2, 74, 2, '#8f9dd6'); }
+
+    // Doorman
+    const slotOf = (a?: number) => a === undefined ? -1 : run.slots.findIndex(o => a >= o.addr && a < o.addr + 4);
+    const lastWrite = run.events.findLast(e => e.step <= event.step && e.addr !== undefined && !['hijack', 'inject'].includes(e.kind) && slotOf(e.addr) >= 0);
+    const back = run.slots.findIndex(o => o.kind === 'return'), lift = TX + TW + 16;
+    let to: [number, number] = [lift, GROUND - 14];
+    if (event.step && lastWrite && !['greet', 'exit', 'alarm'].includes(k)) to = [lift, floorY(slotOf(lastWrite.addr)) - 1];
+    if (k === 'hijack') to = [lift, floorY(back) - 1];
+    if (k === 'vault') to = [VX - 40, GROUND - 14];
+    if (k === 'inject' || k === 'noexec') to = [lift, floorY(0) - 1];
+    if (['badjump', 'illegal', 'badaccess'].includes(k)) to = [lift + 6, v.still || s > 0.15 ? H + 24 : floorY(back)];
+    this.x += (to[0] - this.x) * ease; this.y += (to[1] - this.y) * ease;
+    p.r(lift + 7, top, 2, GROUND - top, '#3a4675'); for (let y = top; y < GROUND; y += 6) p.r(lift + 4, y, 8, 1, '#3a4675');
+    if (['hijack', 'inject', 'noexec', 'badjump', 'vault'].includes(k) && run.events.some(e => e.kind === 'hijack')) {
+      const target = run.events.find(e => e.kind === 'hijack')!.addr!, y = floorY(back) + 6, off = v.still ? 0 : Math.floor(-t * 14) & 7, inside = slotOf(target);
+      const [ex, ey] = target === run.base + run.symbols.open_vault ? [VX - 34, GROUND - 50] : inside >= 0 ? [TX + TW + 2, floorY(inside) + 6] : [W - 8, 24];
+      p.line(TX + TW + 2, y, TX + TW + 40, y, C.r, 4, off); p.line(TX + TW + 40, y, inside >= 0 ? TX + TW + 40 : ex, ey, C.r, 4, off); if (inside >= 0) p.line(TX + TW + 40, ey, ex, ey, C.r, 4, off);
+      if (k === 'badjump') { p.spr('skull', W - 20, 16, { col: C.r }); p.t('?', W - 28, 18, C.w); }
+    }
+    p.spr('robot', this.x, this.y);
+    if (k === 'noexec') { p.spr('lock', this.x + 20, this.y + 2, { col: blink ? C.r : C.y }); p.t('NX', this.x + 34, this.y + 5, C.w); }
+    if (k === 'exit') p.spr('tick', this.x + 18, this.y + 2, { col: C.n });
+    if (['badjump', 'illegal', 'badaccess', 'toolong'].includes(k)) p.spr('skull', lift + 8, GROUND - 14, { col: '#a9b8f0' });
+    if (v.selected >= 0 && run.slots[v.selected]) p.t(hex(run.slots[v.selected].addr), TX + TW / 2 - 16, GROUND + 9, C.c);
+  }
+}
