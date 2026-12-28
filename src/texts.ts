@@ -16,7 +16,7 @@ export const ROLES: Record<Role, { name: Text; what: Text; lens: Lens; sprite: s
   coder: { name: ['Código', 'Code'], what: ['Encuentra el arreglo que aguanta.', 'Find the fix that holds.'], lens: 'coder', sprite: 'robot' },
 };
 
-/** The same instant, told by four people. {n} is the letter, {a} an address. */
+/** The same instant, told by four people. {n} is the letter, {a} an address, {s} the secret that got out. */
 export const VOICE: Record<EventKind, Record<Lens, Text>> = {
   start: {
     story: ['El portero abre el turno. La torre es su memoria.', 'The doorman starts his shift. The tower is his memory.'],
@@ -39,7 +39,7 @@ export const VOICE: Record<EventKind, Record<Lens, Text>> = {
   overflow: {
     story: ['¡La letra {n} no cabe! El portero la apunta en el piso de arriba.', 'Letter {n} does not fit! The doorman writes it on the floor above.'],
     attacker: ['Byte {n}: ya estoy fuera del hueco. Nadie me ha parado.', 'Byte {n}: I am out of the gap. Nobody stopped me.'],
-    analyst: ['ALERTA: escritura fuera del búfer en {a}. Aquí empieza el incidente.', 'ALERT: write outside the buffer at {a}. The incident starts here.'],
+    analyst: ['ALERTA: escritura fuera del búfer en {a}. Esto ya es un incidente.', 'ALERT: write outside the buffer at {a}. This is already an incident.'],
     coder: ['i vale 16 o más y nadie lo comprueba. Este es el fallo.', 'i is 16 or more and nobody checks. This is the bug.'],
   },
   vip: {
@@ -50,8 +50,8 @@ export const VOICE: Record<EventKind, Record<Lens, Text>> = {
   },
   canary: {
     story: ['¡Ha pisado al canario! Todavía nadie se ha dado cuenta.', 'It stepped on the canary! Nobody has noticed yet.'],
-    attacker: ['Mal asunto: he pisado el canario y no sé su valor.', 'Bad news: I stepped on the canary and I do not know its value.'],
-    analyst: ['Canario alterado. La alarma saltará cuando la función termine.', 'Canary altered. The alarm will go off when the function ends.'],
+    attacker: ['He pisado el canario. Si no recupera su valor, cantará.', 'I stepped on the canary. Unless it gets its value back, it will sing.'],
+    analyst: ['Canario alterado. Si sigue así cuando la función termine, saltará la alarma.', 'Canary altered. If it stays that way when the function ends, the alarm will go off.'],
     coder: ['Se ha sobrescrito la copia de __stack_chk_guard.', 'The copy of __stack_chk_guard was overwritten.'],
   },
   saved: {
@@ -83,6 +83,48 @@ export const VOICE: Record<EventKind, Record<Lens, Text>> = {
     attacker: ['Mi código se está ejecutando dentro de su programa.', 'My code is running inside their program.'],
     analyst: ['CRÍTICO: se ejecutan instrucciones que llegaron como datos.', 'CRITICAL: instructions that arrived as data are running.'],
     coder: ['pc está en la pila. Esos bytes nunca fueron código nuestro.', 'pc is on the stack. Those bytes were never our code.'],
+  },
+  ask: {
+    story: ['Pide otra carta, por si se ha equivocado.', 'He asks for another letter, in case he got it wrong.'],
+    attacker: ['Otra oportunidad. Escribo encima, y lo que ya sé no cambia.', 'Another chance. I write over it, and what I know stays true.'],
+    analyst: ['El programa lee otra entrada en el mismo búfer, sin reiniciarse.', 'The program reads more input into the same buffer, without restarting.'],
+    coder: ['while (read_name(name)): vuelve a leer sobre name[].', 'while (read_name(name)): it reads over name[] again.'],
+  },
+  waiting: {
+    story: ['El portero espera tu carta.', 'The doorman is waiting for your letter.'],
+    attacker: ['Espera mi respuesta. Tengo todo el tiempo del mundo.', 'He waits for my answer. I have all the time in the world.'],
+    analyst: ['Proceso a la espera de entrada. Los secretos de esta noche siguen valiendo.', 'Process waiting for input. Tonight’s secrets are still valid.'],
+    coder: ['read_char() se bloquea hasta que llegue algo.', 'read_char() blocks until something arrives.'],
+  },
+  echo: {
+    story: ['Repite el nombre en voz alta, letra a letra, hasta encontrar un cero.', 'He repeats the name aloud, letter by letter, until he finds a zero.'],
+    attacker: ['Ahora lee él. A ver dónde se para.', 'Now he reads. Let us see where he stops.'],
+    analyst: ['El programa devuelve la entrada. Hay que mirar si sale algo más.', 'The program sends the input back. Check whether anything else comes out.'],
+    coder: ['print(name) avanza hasta el primer byte a cero.', 'print(name) moves on until the first zero byte.'],
+  },
+  leak: {
+    story: ['¡Sigue leyendo fuera del nombre! Se le escapa esto: {s}.', 'He keeps reading past the name! This gets out: {s}.'],
+    attacker: ['Me lo está contando él: {s}. Apuntado.', 'He is telling me himself: {s}. Noted.'],
+    analyst: ['ALERTA: sale memoria interna del programa ({s}), leída en {a}.', 'ALERT: internal program memory gets out ({s}), read at {a}.'],
+    coder: ['name[] no acaba en cero, así que print() sigue y lee: {s}.', 'name[] has no closing zero, so print() carries on and reads: {s}.'],
+  },
+  forged: {
+    story: ['Pisa al canario, pero lo deja exactamente igual que estaba.', 'It steps on the canary, but leaves it exactly as it was.'],
+    attacker: ['Le devuelvo su valor al canario. No va a cantar.', 'I give the canary its value back. It will not sing.'],
+    analyst: ['El canario se sobrescribe con su propio valor: alguien lo conocía.', 'The canary is overwritten with its own value: somebody knew it.'],
+    coder: ['La comparación con __stack_chk_guard va a salir bien.', 'The comparison with __stack_chk_guard is going to pass.'],
+  },
+  key: {
+    story: ['Gira la llave de la caja sin saber quién se lo ha pedido.', 'He turns the vault key without knowing who asked for it.'],
+    attacker: ['Primer recado: la llave. El código es suyo; el orden, mío.', 'First errand: the key. The code is theirs; the order is mine.'],
+    analyst: ['CRÍTICO: se ejecuta un trozo de turn_key() que nadie había llamado.', 'CRITICAL: a piece of turn_key() runs, and nobody had called it.'],
+    coder: ['Entra en turn_key() por la mitad: se salta el prólogo.', 'It enters turn_key() halfway: the prologue is skipped.'],
+  },
+  chain: {
+    story: ['Termina el recado y encuentra otra nota falsa en la torre.', 'He finishes the errand and finds another fake note in the tower.'],
+    attacker: ['Y su propio ret me lleva al siguiente: {a}.', 'And their own ret takes me to the next one: {a}.'],
+    analyst: ['CRÍTICO: saltos encadenados con datos de la pila (ROP), ahora a {a}.', 'CRITICAL: jumps chained from stack data (ROP), now to {a}.'],
+    coder: ['Otro ret que lee ra de la pila: salta a {a}.', 'Another ret that reads ra from the stack: it jumps to {a}.'],
   },
   exit: {
     story: ['Cliente atendido. ¡El siguiente!', 'Customer served. Next!'],
@@ -177,6 +219,9 @@ export const UI = {
   otherWay: ['La caja se ha abierto, pero no con tus propias órdenes.', 'The vault opened, but not with your own orders.'],
   play: ['Reproducir', 'Play'], pause: ['Pausa', 'Pause'], back: ['Momento anterior', 'Previous moment'], fwd: ['Momento siguiente', 'Next moment'], stepBack: ['Una instrucción atrás', 'One instruction back'], stepFwd: ['Una instrucción adelante', 'One instruction forward'],
   time: ['Línea de tiempo', 'Timeline'], instruction: ['instrucción', 'instruction'], of: ['de', 'of'],
+  chatProg: ['Cotorra', 'Chatty'], safeProg: ['Cotorra y llave', 'Chatty, with key'],
+  agree: ['Está bien', 'That’s right'], talk: ['La conversación', 'The conversation'], newNight: ['Otra noche', 'Another night'], reuse: ['Reutilizar', 'Reuse'], empty: ['Está bien', 'That’s right'], hears: ['Escuchando...', 'Listening...'], nothing: ['No dice nada más.', 'He says nothing else.'],
+  nightOver: ['La próxima carta empieza otra noche, con otros secretos.', 'The next letter starts another night, with other secrets.'], letterOf: ['Carta', 'Letter'], secretKey: ['Amarillo: se le ha escapado.', 'Yellow: it slipped out.'], unknown: ['por averiguar', 'still unknown'], guess: ['sin confirmar', 'unconfirmed'], keyAt: ['la llave', 'the key'], canaryIs: ['el canario', 'the canary'], piece: ['El trozo de la llave', 'The key piece'], spied: ['Se ha llevado un secreto', 'Took a secret away'], spy: ['espía', 'spy'],
   program: ['Programa', 'Program'], doorProg: ['Sin VIP', 'No VIP'], vipProg: ['Con VIP', 'With VIP'], defences: ['Defensas', 'Defences'], leaked: ['El ladrón conoce las direcciones de hoy', 'The thief knows today’s addresses'],
   floors: ['Qué hay en cada piso', 'What is on each floor'], redKey: ['Rojo: lo ha escrito la carta.', 'Red: written by the letter.'],
   map: ['Mapa de la carta', 'Map of the letter'], targets: ['Direcciones que conoces', 'Addresses you know'], registers: ['Registros', 'Registers'], memory: ['La pila, de abajo arriba', 'The stack, bottom to top'], vaultFn: ['la caja', 'the vault'], bufferAt: ['tu nombre', 'your name'], stale: ['Con la niebla, son las de otra noche.', 'With the fog, they are from another night.'],
@@ -190,6 +235,7 @@ export const UI = {
 
 export const REPORT = {
   title: ['Informe de incidente', 'Incident report'], verdict: ['Veredicto', 'Verdict'], input: ['Entrada recibida (hex)', 'Input received (hex)'], defences: ['Defensas activas', 'Active defences'], none: ['ninguna', 'none'], timeline: ['Cronología', 'Timeline'], class: ['Clasificación', 'Classification'], advice: ['Recomendación', 'Recommendation'],
+  fixLeak: ['Cerrar siempre el texto con un cero, dentro del límite. Lo que ha salido ya no es secreto: hay que reiniciar el proceso para cambiarlo.', 'Always close the text with a zero, within the limit. What got out is no longer secret: restart the process to change it.'],
   fix: ['Comprobar el tamaño antes de escribir en name[]. Las defensas ayudan, pero no sustituyen al arreglo.', 'Check the size before writing to name[]. Defences help, but they do not replace the fix.'],
   ok: ['Nada que corregir en esta ejecución.', 'Nothing to correct in this run.'],
   simulated: ['Ejecución en el ordenador simulado de Canario.', 'Run on Canario’s simulated computer.'],

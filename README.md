@@ -14,12 +14,24 @@ A doorman writes down visitors' names without counting the letters. The tower is
 
 | Side | What you do |
 | --- | --- |
-| **Attack** (4 missions) | Write the letter that opens the vault: change a neighbouring variable, hijack the return address, inject code |
-| **Defence** (3) | Spend a few coins on a canary, non-executable memory (NX), random addresses (ASLR) or fixing the bug, without losing customers |
-| **Analysis** (2) | Rewind a recording, find the exact moment it went wrong and tell a crash from an attack |
-| **Code** (1) | Three fixes that compile. Only one holds |
+| **Attack** (8 missions) | Write the letter that opens the vault: change a neighbouring variable, hijack the return address, inject code, leak the canary, leak an address, chain pieces of the program (ROP) |
+| **Defence** (4) | Spend a few coins on a canary, non-executable memory (NX), random addresses (ASLR) or fixing the bug, without losing customers |
+| **Analysis** (3) | Rewind a recording, find the exact moment it went wrong and tell a crash from an attack |
+| **Code** (2) | Three fixes that compile. Only one holds |
 
 There is also a lab with no rules.
+
+## Beating every defence at once
+
+![The big heist: canary, NX and ASLR on, and the vault open](docs/heist.jpg)
+
+A second doorman repeats your name aloud and never closes the text with a zero. If the name fills the gap, he keeps reading what comes after it:
+
+1. 17 letters cover the canary's first zero, and he reads out the canary.
+2. 24 letters reach the return address, and he reads it out. One real address is enough to work out all the others.
+3. The last letter puts the canary back as it was, jumps to the end of `turn_key()` and, from there, to the vault. No code is injected.
+
+The canary, NX and ASLR all stay on and all do their job. The attacker's addresses are worked out only from the bytes the program has said, and they change every night.
 
 ## Four points of view
 
@@ -28,7 +40,7 @@ The same instant can be seen as a **game**, as an **attacker** (offsets, address
 ## What is real and what is not
 
 - Real: RV32IM instructions, Clang's stack layout and stack protector, page permissions, position-independent code moved by ASLR.
-- Simplified: one process, 4 KB pages for everything, four system calls of its own and no libc. ASLR is weaker than in a real system. A 32-bit RISC-V is easier to read than x86-64, but offsets and instructions differ there.
+- Simplified: one process, 4 KB pages for everything, four system calls of its own and no libc. ASLR is weaker than in a real system. Nights with a line break inside a secret are drawn again, and with the doorman who talks so are those with a zero in the middle: a real attack would sometimes have to retry. A 32-bit RISC-V is easier to read than x86-64, but offsets and instructions differ there.
 - Following the red bytes is an approximation: shifts and comparisons mark the whole result, and decisions taken because of the input are not followed.
 
 Everything happens inside the page. There is no server and nothing is sent anywhere.
@@ -61,10 +73,10 @@ cd core && cargo test    # the processor
 
 | | |
 | --- | --- |
-| `programs/` | The vulnerable C program and its 16 builds |
+| `programs/` | The two vulnerable C programs and their 32 builds |
 | `core/` | The processor, in Rust compiled to WebAssembly (no dependencies) |
 | `src/machine.ts` | Runs a program and finds the moments that matter |
-| `src/missions.ts` | The ten missions |
+| `src/missions.ts` | The seventeen missions |
 | `src/scene.ts` | The tower, on a canvas |
 | `src/lenses.ts` | The four points of view |
 
@@ -73,7 +85,7 @@ Going back in time is running again from the start: the machine is deterministic
 ## Roadmap
 
 1. ~~Stack overflow, three defences, four points of view~~
-2. Beating the defences: leaking an address and chaining pieces of the program (ROP)
+2. ~~Beating the defences: leaking an address and chaining pieces of the program (ROP)~~
 3. Heap: using memory that was already freed
 4. A small replica of a real, known vulnerability
 

@@ -32,12 +32,21 @@ def lines(elf):
     return sorted([address, *where] for address, where in table.items())
 
 
-def build(tmp, vip, canary, patch):
-    key = f"{'vip' if vip else 'door'}-{'canary' if canary else 'plain'}-{patch}"
+# Name -> C file, which functions get a canary, and what is switched on in the file and in rt.c.
+# "strong" protects only the functions that keep arrays, as Linux distributions do.
+PROGRAMS = {
+    "door": ("door.c", "all", [], []), "vip": ("door.c", "all", ["-DVIP"], []),
+    "echo": ("echo.c", "strong", [], []), "safe": ("echo.c", "strong", [], ["-DKEY"]),
+}
+
+
+def build(tmp, program, canary, patch):
+    key = f"{program}-{'canary' if canary else 'plain'}-{patch}"
+    file, guarded, extra, library = PROGRAMS[program]
     out = pathlib.Path(tmp) / key
-    guard = ["-fstack-protector-all"] if canary else []
-    run("clang", "-c", *FLAGS, *guard, f"-DPATCH={patch}", *(["-DVIP"] if vip else []), HERE / "door.c", "-o", f"{out}.d.o")
-    run("clang", "-c", *FLAGS, HERE / "rt.c", "-o", f"{out}.r.o")
+    guard = [f"-fstack-protector-{guarded}"] if canary else []
+    run("clang", "-c", *FLAGS, *guard, f"-DPATCH={patch}", *extra, HERE / file, "-o", f"{out}.d.o")
+    run("clang", "-c", *FLAGS, *library, HERE / "rt.c", "-o", f"{out}.r.o")
     run("ld.lld", "-m", "elf32lriscv", "--no-relax", "-T", HERE / "link.ld", f"{out}.d.o", f"{out}.r.o", "-o", f"{out}.elf")
     with open(f"{out}.elf", "rb") as file:
         elf = ELFFile(file)
@@ -54,8 +63,8 @@ def build(tmp, vip, canary, patch):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor() as pool:
-        built = dict(pool.map(lambda v: build(tmp, *v), itertools.product([0, 1], [0, 1], range(4))))
-    source = (HERE / "door.c").read_text(encoding="utf-8")
+        built = dict(pool.map(lambda v: build(tmp, *v), itertools.product(PROGRAMS, [0, 1], range(4))))
+    sources = {name: (HERE / name).read_text(encoding="utf-8") for name in ("door.c", "echo.c")}
     target = HERE.parent / "src" / "programs.json"
-    target.write_text(json.dumps({"source": source, "builds": built}, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
+    target.write_text(json.dumps({"sources": sources, "builds": built}, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
     print(len(built), "programs,", target.stat().st_size, "bytes")

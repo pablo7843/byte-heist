@@ -1,6 +1,6 @@
 // The stage: the stack as a tower, the processor as a doorman, the input as a letter painted red.
 import { bake, C, P, rng } from './kit.ts';
-import { hex, type Event, type Moment, type Run } from './machine.ts';
+import { answer, hex, talks, type Event, type Moment, type Run } from './machine.ts';
 import { SLOTS } from './texts.ts';
 
 export const W = 336, H = 208;
@@ -56,10 +56,25 @@ export class Scene {
     if (open && !v.still) for (let i = 0; i < 14; i++) { const u = (s * 0.9 + i / 14) % 1, a = i * 2.4; p.r(VX + 3 + Math.cos(a) * u * 34, GROUND - 32 - Math.sin(u * Math.PI) * 38 + u * 20, 2, 2, i % 3 ? C.y : C.A); }
 
     // Visitor and the part of the letter still to be read
-    const left = run.bytes.subarray(v.read, v.read + 7);
+    const cut = talks(run.setup.program) ? run.bytes.indexOf(10, v.read) : -1, rest = run.bytes.subarray(v.read, cut < 0 ? undefined : cut), left = rest.subarray(0, 7);
     p.spr(v.foe ? (left.length && !v.still && Math.floor(t * 4) % 2 ? 'run2' : 'run1') : 'guest', 8, GROUND - 17);
     left.forEach((b, i) => { const x = 27 + i * 9, y = GROUND - 11; p.box(x, y, 9, 10, C.w); if (printable(b)) p.t(String.fromCharCode(b), x + 3, y + 3, v.foe ? C.R : C.C); else p.dots(x + 2, y + 2, 5, 6, v.foe ? C.R : C.C); });
-    if (run.bytes.length > v.read + 7) p.t(`+${run.bytes.length - v.read - 7}`, 28, GROUND - 19, C.w);
+    if (rest.length > 7) p.t(`+${rest.length - 7}`, 28, GROUND - 19, C.w);
+
+    // What the doorman says aloud, with what slips out in yellow
+    const said = talks(run.setup.program) ? answer(run, event.step).slice(-24) : [];
+    if (said.length && !['hijack', 'key', 'chain', 'vault'].includes(k)) {
+      const lines: (typeof said)[] = [[]]; let x = 0;
+      for (const c of said) { const w = c.secret ? 10 : 4; if (x + w > 66) { lines.push([]); x = 0; } lines.at(-1)!.push(c); x += w; }
+      const y = 52; p.box(3, y, 74, lines.length * 8 + 5, C.w); p.r(77, y + 5, 3, 3, C.w);
+      lines.forEach((l, j) => { let at = 7; for (const c of l) { if (c.secret) { p.r(at - 1, y + 2 + j * 8, 9, 7, C.y); p.t(hex(c.byte, 2), at, y + 3 + j * 8, C.k); at += 10; } else { p.t(c.byte > 31 && c.byte < 127 ? String.fromCharCode(c.byte) : '·', at, y + 3 + j * 8, '#39457a'); at += 4; } } });
+    }
+
+    // The key: a lamp over the vault that turns green
+    if (run.setup.program === 'safe') {
+      const turned = run.events.some(e => e.kind === 'key' && e.step <= event.step), on = turned ? C.n : C.r;
+      p.box(VX - 20, GROUND - 95, 46, 14, '#26305a', '#4a5896'); p.t(v.lang ? 'KEY' : 'LLAVE', VX - 15, GROUND - 90, on); p.disc(VX + 17, GROUND - 88, 3, on);
+    }
 
     // Tower
     const top = floorY(n - 1);
@@ -67,16 +82,17 @@ export class Scene {
     p.r(TX - 1, top, TW + 2, n * FLOOR + 5, C.k);
     run.slots.forEach((slot, i) => {
       const y = floorY(i), at = slot.addr - stackBase, chosen = i === v.selected, key = slot.kind === 'return', own = slot.kind !== 'other';
-      const red = [0, 1, 2, 3].filter(j => moment.origin[at + j]).length;
+      const heard = k === 'leak' && event.addr! >= slot.addr && event.addr! < slot.addr + 4, red = [0, 1, 2, 3].filter(j => moment.origin[at + j]).length;
       p.r(TX, y, TW, FLOOR - 1, own ? '#26305a' : '#171e3a'); p.r(TX, y, TW, 1, own ? '#3c4a82' : '#232c52');
       for (let j = 0; j < 4; j++) {
-        const b = moment.stack[at + j], mine = moment.origin[at + j] > 0, wx = TX + 5 + j * 21, fresh = event.addr === slot.addr + j && 'write overflow vip canary saved return'.includes(k);
+        const b = moment.stack[at + j], mine = moment.origin[at + j] > 0, wx = TX + 5 + j * 21, fresh = event.addr === slot.addr + j && 'write overflow vip canary forged saved return leak'.includes(k);
         p.r(wx, y + 2, 19, 9, fresh ? C.w : mine ? C.r : '#0b0f1e'); p.r(wx + 1, y + 3, 17, 7, mine ? '#7a1424' : slot.kind === 'canary' ? '#4a3d10' : own ? '#182044' : '#10162c');
         const ink = mine ? '#ffd0d6' : slot.kind === 'canary' ? C.y : b ? '#a9b8f0' : '#3c4a82';
         if (printable(b) && (mine || slot.kind === 'name')) p.t(String.fromCharCode(b), wx + 8, y + 4, ink); else p.t(hex(b, 2), wx + 6, y + 4, ink);
       }
       const tag = SLOTS[slot.kind].tag[v.lang], first = run.slots.findIndex(o => o.kind === slot.kind) === i, wide = tag.length * 4 + 5;
       if (first || slot.kind !== 'name') { p.box(TX - 5 - wide, y + 1, wide, 10, red ? '#7a1424' : key ? '#5a4312' : '#1d2648'); p.t(tag, TX - 2 - wide, y + 4, red ? C.w : key || slot.kind === 'canary' ? C.y : '#a9b8f0'); }
+      if (heard) p.frame(TX - 1, y - 1, TW + 2, FLOOR + 1, C.y);
       if (chosen) p.frame(TX - 1, y - 1, TW + 2, FLOOR + 1, C.c);
       if (slot.kind === 'canary') {
         const flown = k === 'alarm', cy = flown && !v.still ? y - 2 - Math.min(s * 40, y - 24) : y + 1;
@@ -89,19 +105,20 @@ export class Scene {
 
     // Doorman
     const slotOf = (a?: number) => a === undefined ? -1 : run.slots.findIndex(o => a >= o.addr && a < o.addr + 4);
-    const lastWrite = run.events.findLast(e => e.step <= event.step && e.addr !== undefined && !['hijack', 'inject'].includes(e.kind) && slotOf(e.addr) >= 0);
+    const lastWrite = run.events.findLast(e => e.step <= event.step && e.addr !== undefined && !['hijack', 'inject', 'chain'].includes(e.kind) && slotOf(e.addr) >= 0);
     const back = run.slots.findIndex(o => o.kind === 'return'), lift = TX + TW + 16;
     let to: [number, number] = [lift, GROUND - 14];
-    if (event.step && lastWrite && !['greet', 'exit', 'alarm'].includes(k)) to = [lift, floorY(slotOf(lastWrite.addr)) - 1];
+    if (event.step && lastWrite && !['greet', 'exit', 'alarm', 'ask', 'waiting', 'echo'].includes(k)) to = [lift, floorY(slotOf(lastWrite.addr)) - 1];
     if (k === 'hijack') to = [lift, floorY(back) - 1];
-    if (k === 'vault') to = [VX - 40, GROUND - 14];
+    if (k === 'chain') to = [lift, floorY(Math.min(n - 1, back + 4)) - 1];
+    if (k === 'vault' || k === 'key') to = [VX - 40, GROUND - 14];
     if (k === 'inject' || k === 'noexec') to = [lift, floorY(0) - 1];
     if (['badjump', 'illegal', 'badaccess'].includes(k)) to = [lift + 6, v.still || s > 0.15 ? H + 24 : floorY(back)];
     this.x += (to[0] - this.x) * ease; this.y += (to[1] - this.y) * ease;
     p.r(lift + 7, top, 2, GROUND - top, '#3a4675'); for (let y = top; y < GROUND; y += 6) p.r(lift + 4, y, 8, 1, '#3a4675');
-    if (['hijack', 'inject', 'noexec', 'badjump', 'vault'].includes(k) && run.events.some(e => e.kind === 'hijack')) {
-      const target = run.events.find(e => e.kind === 'hijack')!.addr!, y = floorY(back) + 6, off = v.still ? 0 : Math.floor(-t * 14) & 7, inside = slotOf(target);
-      const [ex, ey] = target === run.base + run.symbols.open_vault ? [VX - 34, GROUND - 50] : inside >= 0 ? [TX + TW + 2, floorY(inside) + 6] : [W - 8, 24];
+    if (['hijack', 'inject', 'noexec', 'badjump', 'vault', 'key', 'chain'].includes(k) && run.events.some(e => e.kind === 'hijack')) {
+      const jump = run.events.findLast(e => e.step <= event.step && (e.kind === 'hijack' || e.kind === 'chain'))!, target = jump.addr!, y = floorY(jump.kind === 'chain' ? Math.min(n - 1, back + 4) : back) + 6, off = v.still ? 0 : Math.floor(-t * 14) & 7, inside = slotOf(target);
+      const [ex, ey] = target === run.base + run.symbols.open_vault ? [VX - 34, GROUND - 50] : target === run.base + run.symbols.turn_key + 16 ? [VX - 20, GROUND - 88] : inside >= 0 ? [TX + TW + 2, floorY(inside) + 6] : [W - 8, 24];
       p.line(TX + TW + 2, y, TX + TW + 40, y, C.r, 4, off); p.line(TX + TW + 40, y, inside >= 0 ? TX + TW + 40 : ex, ey, C.r, 4, off); if (inside >= 0) p.line(TX + TW + 40, ey, ex, ey, C.r, 4, off);
       if (k === 'badjump') { p.spr('skull', W - 20, 16, { col: C.r }); p.t('?', W - 28, 18, C.w); }
     }

@@ -2,33 +2,43 @@
 // which part of the stack is what, and the moments that matter.
 import programs from './programs.json' with { type: 'json' };
 
-export type Program = 'door' | 'vip';
+/** `echo` and `safe` talk: they read several letters and repeat each one aloud. `safe` also needs its key turned first. */
+export type Program = 'door' | 'vip' | 'echo' | 'safe';
+export const talks = (p: Program) => p === 'echo' || p === 'safe';
 /** 0 as written, 1 stops at 15 letters, 2 stops at 63, 3 checks after copying. */
 export type Patch = 0 | 1 | 2 | 3;
 export interface Defences { canary: boolean; nx: boolean; aslr: boolean; patch: Patch }
+/** In a program that talks, every letter in `input` ends with a line break, and the last one is still to be written. */
 export interface Setup extends Defences { program: Program; input: string; seed?: number; /** The attacker already knows tonight's addresses. */ leaked?: boolean }
 
-export const OUTCOMES = ['running', 'exit', 'vault', 'alarm', 'badjump', 'noexec', 'badaccess', 'illegal', 'toolong'] as const;
+export const OUTCOMES = ['running', 'exit', 'vault', 'alarm', 'badjump', 'noexec', 'badaccess', 'illegal', 'toolong', 'waiting'] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 export type SlotKind = 'name' | 'vip' | 'canary' | 'saved' | 'return' | 'other';
 export interface Slot { kind: SlotKind; addr: number }
-export type EventKind = 'start' | 'enter' | 'write' | 'overflow' | 'vip' | 'canary' | 'saved' | 'return' | 'greet' | 'hijack' | 'inject' | Exclude<Outcome, 'running'>;
+export type EventKind = 'start' | 'enter' | 'write' | 'overflow' | 'vip' | 'canary' | 'saved' | 'return' | 'greet' | 'hijack' | 'inject' | 'ask' | 'echo' | 'leak' | 'forged' | 'chain' | 'key' | Exclude<Outcome, 'running'>;
 /** `step` is how many instructions have run when it has just happened. */
-export interface Event { step: number; kind: EventKind; /** Input byte involved, counting from 1. */ byte?: number; addr?: number }
+export interface Event { step: number; kind: EventKind; /** Byte of the current letter, counting from 1. */ byte?: number; addr?: number; /** What was given away. */ secret?: SlotKind }
 export interface Symbols { read_name: number; greet: number; open_vault: number; print: number; [name: string]: number }
 
 export interface Run {
   setup: Setup; steps: number; outcome: Outcome; trace: Uint32Array;
   base: number; stackTop: number; guard: number; buffer: number;
-  slots: Slot[]; events: Event[]; bytes: Uint8Array; symbols: Symbols; known: Addresses;
+  slots: Slot[]; events: Event[]; bytes: Uint8Array; symbols: Symbols; /** At the end of the recording, and at any earlier step. */
+  known: Known; knownAt: (step: number) => Known; said: Said[];
 }
 export interface Moment { regs: Uint32Array; pc: number; regOrigin: Uint32Array; stack: Uint8Array; origin: Uint16Array }
-export interface Addresses { vault: number; buffer: number }
+export interface Addresses { vault: number; buffer: number; /** The end of turn_key(), past its first instructions: a piece that does one job and returns. */ key: number; canary: number }
+/** What the attacker believes, and which parts are true tonight. */
+export interface Known extends Addresses { sure: { canary: boolean; code: boolean; stack: boolean } }
+/** A character the program said. It is secret if it came from the stack and the visitor had not written it. */
+export interface Said { step: number; byte: number; addr: number; secret: boolean }
 
 const FLAG = { STORE: 1 << 8, EXEC: 1 << 9, JUMP: 1 << 10, OUTPUT: 1 << 11, INPUT: 1 << 12 };
-const STACK_SIZE = 0x1000, LIMIT = 20000, BASE = 0x10000, STACK_TOP = 0x7ffff000;
-export const NAME_SIZE = 16, MAX_INPUT = 160;
-export const source: string[] = programs.source.trimEnd().split('\n');
+const STACK_SIZE = 0x1000, LIMIT = 40000, BASE = 0x10000, STACK_TOP = 0x7ffff000;
+export const NAME_SIZE = 16, MAX_INPUT = 160, MAX_LETTERS = 8;
+const files: Record<string, string[]> = Object.fromEntries(Object.entries(programs.sources).map(([name, text]) => [name, text.trimEnd().split('\n')]));
+export const fileOf = (p: Program) => talks(p) ? 'echo.c' : 'door.c';
+export const source = (p: Program) => files[fileOf(p)];
 
 interface Core {
   memory: WebAssembly.Memory;
@@ -67,26 +77,26 @@ const word = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, n >>> 2
 /** `li a7, 1000` + `ecall`: the smallest program that asks for the vault to be opened. */
 export const INJECTED = [...word(0x3e800893), ...word(0x73)];
 
-/** Text, `\x41` for a raw byte, and {vault} {buffer} {code} for the pieces an attacker prepares. */
+/** Text, `\x41` for a raw byte, and {vault} {buffer} {code} {key} {canary} for the pieces an attacker prepares. */
 export function encode(text: string, at: Addresses): Uint8Array {
   const out: number[] = [];
-  for (const [piece, hex, name] of text.matchAll(/\\x([0-9a-f]{2})|\{(vault|buffer|code)\}|[^]/giu)) {
+  for (const [piece, hex, name] of text.matchAll(/\\x([0-9a-f]{2})|\{(vault|buffer|code|key|canary)\}|[^]/giu)) {
     if (hex) out.push(parseInt(hex, 16));
-    else if (name) out.push(...(name.toLowerCase() === 'code' ? INJECTED : word(at[name.toLowerCase() as 'vault' | 'buffer'])));
+    else if (name) out.push(...(name.toLowerCase() === 'code' ? INJECTED : word(at[name.toLowerCase() as keyof Addresses])));
     else out.push(...new TextEncoder().encode(piece));
   }
   return Uint8Array.from(out.slice(0, MAX_INPUT));
 }
 
 function boot(s: Setup, bytes: Uint8Array, base: number, stackTop: number, guard: number) {
-  const b = build(s);
-  const at = core.inbox(b.text.length + b.data.length + bytes.length + 1);
-  const box = new Uint8Array(core.memory.buffer, at, b.text.length + b.data.length + bytes.length + 1);
-  box.set(b.text); box.set(b.data, b.text.length); box.set(bytes, b.text.length + b.data.length); box[box.length - 1] = 10;
-  const steps = core.boot(b.text.length, b.data.length, base, stackTop, +s.nx, b.symbols.__stack_chk_guard - 0x1000, guard, LIMIT);
+  const b = build(s), chat = talks(s.program), size = b.text.length + b.data.length + bytes.length + +!chat;
+  const box = (at => new Uint8Array(core.memory.buffer, at, size))(core.inbox(size));
+  box.set(b.text); box.set(b.data, b.text.length); box.set(bytes, b.text.length + b.data.length); if (!chat) box[size - 1] = 10;
+  let steps = core.boot(b.text.length, b.data.length, base, stackTop, +s.nx, b.symbols.__stack_chk_guard - 0x1000, guard, LIMIT);
   if (!steps) throw new Error('The program does not fit in the machine');
-  const trace = words(core.trace(), steps * 4);
-  const outcome = OUTCOMES[core.outcome()];
+  let trace = words(core.trace(), steps * 4), outcome = OUTCOMES[core.outcome()];
+  // With no letter left to read, a real process would sleep until the next one: the recording stops there.
+  if (chat) for (let i = 0; i < steps; i++) if (trace[i * 4 + 1] & FLAG.INPUT && trace[i * 4 + 3] === 0xffffffff) { steps = i; trace = trace.subarray(0, i * 4); outcome = 'waiting'; }
   const enter = stepAt(trace, base + b.symbols.read_name);
   return { steps, trace, outcome, enter, buffer: seek(enter).regs[10] };
 }
@@ -103,20 +113,63 @@ export function seek(step: number): Moment {
   };
 }
 
+const has = (n: number, ...bytes: number[]) => word(n).slice(0, 3).some(x => bytes.includes(x));
+
 export function run(setup: Setup): Run {
-  const b = build(setup), random = dice(setup.seed ?? 1);
-  // Like glibc, the canary's first byte is zero: it stops text functions from reading it out.
-  const guard = (random() & 0xffffff00) >>> 0;
-  const base = setup.aslr ? BASE + ((random() % 255) + 1) * 0x1000 : BASE;
-  const stackTop = setup.aslr ? STACK_TOP - ((random() % 0xffff) + 1) * 16 : STACK_TOP;
-  // What the attacker knows comes from studying a copy of the program at home, without ASLR.
-  const [knownBase, knownTop] = setup.leaked ? [base, stackTop] : [BASE, STACK_TOP];
-  const known = { vault: knownBase + b.symbols.open_vault, buffer: boot(setup, new Uint8Array(), knownBase, knownTop, guard).buffer };
-  const bytes = encode(setup.input, known);
-  const ran = boot(setup, bytes, base, stackTop, guard);
-  const r: Run = { setup, ...ran, base, stackTop, guard, slots: [], events: [], bytes, symbols: b.symbols, known };
-  r.slots = findSlots(r, ran.enter);
-  r.events = findEvents(r, ran.enter);
+  const b = build(setup), random = dice(setup.seed ?? 1), at = b.symbols;
+  const key = at.turn_key === undefined ? 0 : at.turn_key + 16;
+  const assemble = (bytes: Uint8Array, base: number, stackTop: number, guard: number): Run => {
+    const ran = boot(setup, bytes, base, stackTop, guard);
+    const r: Run = { setup, ...ran, base, stackTop, guard, slots: [], events: [], said: [], bytes, symbols: at, known: null!, knownAt: null! };
+    r.slots = findSlots(r, ran.enter); findEvents(r, ran.enter);
+    return r;
+  };
+  /** The two values greet() keeps in its frame: where to go back to, and where main() had its own frame. */
+  const study = (base: number, stackTop: number, guard: number) => {
+    const r = assemble(new Uint8Array(), base, stackTop, guard), ret = r.slots.find(s => s.kind === 'return')!.addr;
+    const stack = new DataView(seek(r.events[1].step).stack.buffer), read = (addr: number) => stack.getUint32(addr - stackTop + STACK_SIZE, true);
+    return { buffer: r.buffer, ret: read(ret), frame: read(ret - 4) };
+  };
+
+  const bad = talks(setup.program) ? [0, 10] : [10];
+  let guard: number, base = BASE, stackTop = STACK_TOP, tonight: ReturnType<typeof study>;
+  do {
+    // Like glibc, the canary's first byte is zero: it stops text functions from reading it out.
+    guard = (random() & 0xffffff00) >>> 0;
+    if (setup.aslr) { base = BASE + ((random() % 255) + 1) * 0x1000; stackTop = STACK_TOP - ((random() % 0xffff) + 1) * 16; }
+    tonight = study(base, stackTop, guard);
+    // A line break inside a secret would cut the letter and, where he talks, a zero would cut the answer: those nights are drawn again.
+  } while (has(guard >>> 8, ...bad) || setup.aslr && (has(tonight.ret, ...bad) || has(tonight.frame, ...bad) || has(tonight.buffer, 10) || has(base + at.open_vault, 10) || has(base + key, 10)));
+
+  // What the attacker knows comes from studying a copy of the program at home, without ASLR, and from what this one says aloud.
+  const home = study(BASE, STACK_TOP, guard);
+  const learn = (r: Run | null, step = Infinity): Known => {
+    const free = !setup.aslr || !!setup.leaked, sure = { canary: false, code: free, stack: free };
+    const heard = (addr: number, bytes: number[]) => bytes.reduce<number | null>((n, i) => {
+      const c = r!.said.find(c => c.secret && c.addr === addr + i && c.step <= step); return n === null || !c ? null : n + c.byte * 2 ** (8 * i);
+    }, 0);
+    let code = free ? base - BASE : 0, stack = free ? stackTop - STACK_TOP : 0, canary = 0;
+    if (r) {
+      const guarded = r.slots.find(s => s.kind === 'canary'), ret = r.slots.find(s => s.kind === 'return')!.addr;
+      const c = guarded ? heard(guarded.addr, [1, 2, 3]) : null, f = heard(ret - 4, [0, 1, 2, 3]), h = heard(ret, [0, 1, 2]);
+      if (c !== null) { canary = c; sure.canary = true; }
+      if (f !== null) { stack = f - home.frame; sure.stack = true; }
+      if (h !== null) { code = h - home.ret; sure.code = true; }
+    }
+    return { vault: BASE + code + at.open_vault, key: key && BASE + code + key, buffer: home.buffer + stack, canary, sure };
+  };
+
+  let r: Run | null = null;
+  const letters = talks(setup.program) ? (setup.input.match(/[^\n]*\n/g) ?? []).slice(0, MAX_LETTERS) : [setup.input];
+  // Each letter is written knowing what the program answered to the ones before.
+  for (const text of letters) {
+    const letter = encode(text.replace(/\n$/, ''), learn(r));
+    r = assemble(Uint8Array.from(talks(setup.program) ? [...r?.bytes ?? [], ...letter, 10] : letter), base, stackTop, guard);
+  }
+  r ??= assemble(new Uint8Array(), base, stackTop, guard);
+  const last = r;
+  r.knownAt = step => learn(last, step);
+  r.known = learn(r);
   return r;
 }
 
@@ -127,50 +180,85 @@ function findSlots(r: Run, enter: number): Slot[] {
   let top = buffer;
   for (let i = stepAt(trace, base + symbols.greet); i < enter; i++) {
     const [pc, meta, addr, value] = trace.subarray(i * 4, i * 4 + 4);
-    if ((meta & 255) !== 4) continue;
+    if ((meta & 255) !== 4 || addr >= buffer && addr < buffer + NAME_SIZE) continue;
     const at = pc - base, source = ((text[at + 2] >> 4) | (text[at + 3] << 4)) & 31;
     slots.push({ addr, kind: source === 1 ? 'return' : source === 8 || source === 9 ? 'saved' : r.setup.canary && value === r.guard ? 'canary' : 'vip' });
     top = Math.max(top, addr + 4);
   }
   for (let a = buffer; a < buffer + NAME_SIZE; a += 4) slots.push({ kind: 'name', addr: a });
-  for (let a = buffer; a < top + 8; a += 4) if (!slots.some(s => s.addr === a)) slots.push({ kind: 'other', addr: a });
+  // Above greet() there are two floors of main(), or as many as a chain of two jumps needs.
+  for (let a = buffer; a < top + (r.setup.program === 'safe' ? 16 : 8); a += 4) if (!slots.some(s => s.addr === a)) slots.push({ kind: 'other', addr: a });
   return slots.sort((x, y) => x.addr - y.addr);
 }
 
-function findEvents(r: Run, enter: number): Event[] {
-  const { trace, base, symbols, slots } = r;
-  const events: Event[] = [{ step: 0, kind: 'start' }, { step: enter, kind: 'enter' }];
-  const seen = new Set<EventKind>();
+/** Goes through the trace once and fills in `events` and `said`. */
+function findEvents(r: Run, enter: number) {
+  const { trace, base, symbols, slots, events, said } = r, chat = talks(r.setup.program), key = symbols.turn_key + 16;
+  events.push({ step: 0, kind: 'start' }, { step: enter, kind: 'enter' });
+  let seen = new Set<string | number>();
   const once = (e: Event) => { if (!seen.has(e.kind)) { seen.add(e.kind); events.push(e); } };
-  let byte = 0, returned = false;
+  const slotAt = (addr: number) => slots.find(s => addr >= s.addr && addr < s.addr + 4);
+  /** Whether this letter leaves the canary as it was. */
+  const forged = (slot: Slot) => word(r.guard).every((x, i) => r.bytes[first + slot.addr - r.buffer + i] === x);
+  const mine = new Set<number>();
+  let byte = 0, first = 0, spoke = false, jumped = false, turned = false, loaded = 0;
   for (let i = enter; i < r.steps; i++) {
-    const [pc, meta, addr] = trace.subarray(i * 4, i * 4 + 4), step = i + 1, at = pc - base;
-    if (meta & FLAG.INPUT) byte = Math.min(addr + 1, r.bytes.length);
+    const [pc, meta, addr, value] = trace.subarray(i * 4, i * 4 + 4), step = i + 1, at = pc - base;
+    if (chat && i > enter && at === symbols.read_name && !jumped) {
+      events.push({ step, kind: 'ask' });
+      first += byte + 1; byte = 0; spoke = false; seen = new Set();
+    }
+    if (meta & FLAG.INPUT && value !== 10) byte = Math.min(addr + 1, r.bytes.length) - first;
     if ((meta & 255) === 1 && at >= symbols.read_name && at < symbols.greet) {
-      const slot = slots.find(s => addr >= s.addr && addr < s.addr + 4);
+      const slot = slotAt(addr);
+      if (meta & FLAG.STORE) mine.add(addr);
       if (slot?.kind === 'name') events.push({ step, kind: 'write', byte, addr });
-      else if (!trace[i * 4 + 3] && byte === r.bytes.length && !(meta & FLAG.STORE)) {
+      else if (!value && !(meta & FLAG.STORE)) {
         // The zero that closes the text falls outside: one byte too far, and nobody typed it.
         once({ step, kind: 'overflow', byte: 0, addr });
       } else {
         once({ step, kind: 'overflow', byte, addr });
-        if (slot && slot.kind !== 'other') once({ step, kind: slot.kind as EventKind, byte, addr });
+        if (slot?.kind === 'canary' && forged(slot)) once({ step, kind: 'forged', byte, addr });
+        else if (slot && slot.kind !== 'other') once({ step, kind: slot.kind as EventKind, byte, addr });
         else events.push({ step, kind: 'write', byte, addr });
       }
     }
-    if (at === symbols.print && !returned) { returned = true; events.push({ step, kind: 'greet' }); }
-    if (meta & FLAG.JUMP) once({ step, kind: 'hijack', addr: trace[i * 4 + 3] });
+    if (at === symbols.print && !spoke) { spoke = true; events.push({ step, kind: chat && byte ? 'echo' : 'greet' }); }
+    if (addr && !(meta & 255) && !(meta & FLAG.INPUT)) loaded = addr;
+    if (meta & FLAG.OUTPUT) {
+      const slot = slotAt(loaded), secret = !!slot && slot.kind !== 'name' && !mine.has(loaded);
+      said.push({ step, byte: value, addr: loaded, secret });
+      if (secret && !seen.has(slot.addr)) { seen.add(slot.addr); events.push({ step, kind: 'leak', addr: loaded, secret: slot.kind }); }
+    }
+    if (at === key && !turned) { turned = true; events.push({ step, kind: 'key' }); }
+    if (meta & FLAG.JUMP) {
+      if (!jumped) { jumped = true; events.push({ step, kind: 'hijack', addr: value }); }
+      else if (chat) once({ step, kind: 'chain', addr: value });
+    }
     if (meta & FLAG.EXEC) once({ step, kind: 'inject', addr: pc });
   }
   events.push({ step: r.steps, kind: r.outcome as EventKind });
-  return events;
+}
+
+/** Steps where the program starts reading each letter. */
+export const turns = (r: Run) => r.events.filter(e => e.kind === 'enter' || e.kind === 'ask').map(e => e.step);
+
+/** What the program was answering at this step: the last letter it said anything about. */
+export function answer(r: Run, step: number) {
+  const said = r.said.filter(c => c.step <= step), from = turns(r).findLast(t => t <= (said.at(-1)?.step ?? 0)) ?? 0;
+  return said.filter(c => c.step > from);
+}
+
+/** The letter being read at this step or, between letters, the last one read. */
+export function letterAt(r: Run, step: number) {
+  if (!talks(r.setup.program)) return r.bytes;
+  const from = Math.max(0, consumed(r, step) - 1), start = r.bytes.lastIndexOf(10, from - 1) + 1, end = r.bytes.indexOf(10, start);
+  return r.bytes.subarray(from ? start : 0, end < 0 ? undefined : end);
 }
 
 /** What the program had said after `step` instructions. */
 export function output(r: Run, step: number) {
-  const said: number[] = [];
-  for (let i = 0; i < step * 4; i += 4) if (r.trace[i + 1] & FLAG.OUTPUT) said.push(r.trace[i + 3]);
-  return new TextDecoder().decode(Uint8Array.from(said));
+  return new TextDecoder().decode(Uint8Array.from(r.said.filter(c => c.step <= step), c => c.byte));
 }
 
 /** How many bytes of the letter have been read after `step` instructions. */

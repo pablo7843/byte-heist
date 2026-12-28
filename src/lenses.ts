@@ -1,34 +1,34 @@
 // The four ways of looking at the same instant.
 import { disasm, REGISTERS } from './disasm.ts';
-import { build, hex, source, where, type Event, type Moment, type Run, type SlotKind } from './machine.ts';
+import { build, fileOf, hex, letterAt, source, talks, where, type Event, type Moment, type Run, type SlotKind } from './machine.ts';
 import type { Text } from './missions.ts';
 import { REPORT, SHIELDS, SLOTS, UI, VOICE, ZERO, type Lens } from './texts.ts';
 
 export interface Look { run: Run; step: number; moment: Moment; lang: 0 | 1; selected: number }
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const QUIET = new Set(['start', 'enter', 'write', 'greet', 'exit']);
+const QUIET = new Set(['start', 'enter', 'write', 'greet', 'exit', 'ask', 'waiting', 'echo']);
 const char = (b: number) => b > 32 && b < 127 ? String.fromCharCode(b) : '·';
 const list = (b: ArrayLike<number>) => Array.from(b, x => hex(x, 2)).join(' ');
 
 export function level(e: Event): 'info' | 'warn' | 'high' | 'block' {
   if (QUIET.has(e.kind)) return 'info';
   if (e.kind === 'alarm' || e.kind === 'noexec') return 'block';
-  return ['return', 'hijack', 'inject', 'vault', 'vip'].includes(e.kind) ? 'high' : 'warn';
+  return ['return', 'hijack', 'inject', 'vault', 'vip', 'leak', 'forged', 'key', 'chain'].includes(e.kind) ? 'high' : 'warn';
 }
 /** Only what this run proves, not everything that could have been. */
 export function classes(r: Run): string[] {
   const has = (k: string) => r.events.some(e => e.kind === k), over = r.events.find(e => e.kind === 'overflow');
-  if (!over) return [];
-  return [over.byte ? 'CWE-121 Stack-based Buffer Overflow' : 'CWE-193 Off-by-one Error', ...(has('inject') || has('noexec') ? ['CWE-94 Code Injection'] : []), ...(has('hijack') ? ['MITRE ATT&CK T1203 Exploitation for Client Execution / T1190 Exploit Public-Facing Application'] : [])];
+  return [...(over ? [over.byte ? 'CWE-121 Stack-based Buffer Overflow' : 'CWE-193 Off-by-one Error'] : []), ...(has('leak') ? ['CWE-170 Improper Null Termination', 'CWE-126 Buffer Over-read'] : []), ...(has('inject') || has('noexec') ? ['CWE-94 Code Injection'] : []), ...(has('hijack') ? ['MITRE ATT&CK T1203 Exploitation for Client Execution / T1190 Exploit Public-Facing Application'] : [])];
 }
-const told = (e: Event, lang: 0 | 1) => (e.kind === 'overflow' && !e.byte ? ZERO.analyst : VOICE[e.kind].analyst)[lang].replace('{n}', String(e.byte ?? '')).replace('{a}', `0x${hex(e.addr ?? 0)}`);
+export const fill = (text: string, e: Event, lang: 0 | 1) => text.replace('{n}', String(e.byte ?? '')).replace('{s}', e.secret ? SLOTS[e.secret].tag[lang] : '');
+const told = (e: Event, lang: 0 | 1) => fill((e.kind === 'overflow' && !e.byte ? ZERO.analyst : VOICE[e.kind].analyst)[lang], e, lang).replace('{a}', `0x${hex(e.addr ?? 0)}`);
 
 export function report(r: Run, lang: 0 | 1): string {
   const t = (x: Text) => x[lang], on = (['canary', 'nx', 'aslr'] as const).filter(k => r.setup[k]).map(k => `${t(SHIELDS[k].name)} (${SHIELDS[k].real})`);
   const c = classes(r);
   return [`# ${t(REPORT.title)}`, '', `**${t(REPORT.verdict)}:** ${told(r.events.at(-1)!, lang)}`, '', `**${t(REPORT.input)}:** \`${list(r.bytes) || '-'}\``, '', `**${t(REPORT.defences)}:** ${on.join(', ') || t(REPORT.none)}`, '',
     `## ${t(REPORT.timeline)}`, '', ...r.events.filter(e => e.kind !== 'write').map(e => `- ${String(e.step).padStart(5)}: ${told(e, lang)}`), '',
-    ...(c.length ? [`## ${t(REPORT.class)}`, '', ...c.map(x => `- ${x}`), ''] : []), `## ${t(REPORT.advice)}`, '', t(c.length ? REPORT.fix : REPORT.ok), '', `_${t(REPORT.simulated)}_`, ''].join('\n');
+    ...(c.length ? [`## ${t(REPORT.class)}`, '', ...c.map(x => `- ${x}`), ''] : []), `## ${t(REPORT.advice)}`, '', ...(c.length ? [...(r.events.some(e => e.kind === 'overflow') ? [t(REPORT.fix)] : []), ...(r.said.some(x => x.secret) ? [t(REPORT.fixLeak)] : [])] : [t(REPORT.ok)]), '', `_${t(REPORT.simulated)}_`, ''].join('\n');
 }
 
 const panels: Record<Lens, (l: Look, t: (x: Text) => string) => string> = {
@@ -40,12 +40,16 @@ const panels: Record<Lens, (l: Look, t: (x: Text) => string) => string> = {
       return `<li><button type="button" data-slot="${i}" class="${red ? 'red' : ''}" aria-pressed="${selected === i}"><b>${t(SLOTS[slot.kind].tag)}</b><span>${t(SLOTS[slot.kind].what)}</span></button></li>`;
     }).join('')}</ul>`;
   },
-  attacker({ run, moment }, t) {
-    const base = run.stackTop - 0x1000, moved = run.setup.aslr && !run.setup.leaked;
-    const spans = run.slots.map(slot => { const from = slot.addr - run.buffer; return { slot, from, bytes: run.bytes.subarray(from, from + 4) }; }).filter(x => x.bytes.length);
+  attacker({ run, moment, step }, t) {
+    const base = run.stackTop - 0x1000, moved = run.setup.aslr && !run.setup.leaked, chat = talks(run.setup.program), known = run.knownAt(step), sent = letterAt(run, step);
+    const target = (name: Text, value: number, sure: boolean) => `<tr class="${sure ? '' : 'guess'}"><th>${t(name)}</th><td>${value ? hex(value) : '????????'}</td><td>${sure ? '' : t(value ? UI.guess : UI.unknown)}</td></tr>`;
+    const text = build(run.setup).text, view = new DataView(text.buffer, text.byteOffset), piece: string[] = [];
+    if (known.key) for (let o = run.symbols.turn_key + 16; piece.push(`<tr><th>${hex(known.key + (o - run.symbols.turn_key - 16))}</th><td>${disasm(view.getInt32(o, true), o)}</td></tr>`), view.getInt32(o, true) !== 0x8067; o += 4);
+    const spans = run.slots.map(slot => { const from = slot.addr - run.buffer; return { slot, from, bytes: sent.subarray(from, from + 4) }; }).filter(x => x.bytes.length);
     const reg = (i: number) => `<tr class="${moment.regOrigin[i] ? 'red' : ''}"><th>${REGISTERS[i]}</th><td>${hex(moment.regs[i])}</td></tr>`;
-    return `<h3>${t(UI.targets)}</h3><table><tr><th>${t(UI.vaultFn)}</th><td>${hex(run.known.vault)}</td></tr><tr><th>${t(UI.bufferAt)}</th><td>${hex(run.known.buffer)}</td></tr></table>${moved ? `<p class="small">${t(UI.stale)}</p>` : ''}
+    return `<h3>${t(UI.targets)}</h3><table>${target(UI.vaultFn, known.vault, known.sure.code)}${known.key ? target(UI.keyAt, known.key, known.sure.code) : ''}${target(UI.bufferAt, known.buffer, known.sure.stack)}${chat && run.setup.canary ? target(UI.canaryIs, known.canary, known.sure.canary) : ''}</table>${moved && !(known.sure.code && known.sure.stack) ? `<p class="small">${t(UI.stale)}</p>` : ''}
       ${spans.length ? `<h3>${t(UI.map)}</h3><table>${spans.map(x => `<tr class="${x.slot.kind === 'name' ? '' : 'red'}"><th>+${x.from}</th><td>${list(x.bytes)}</td><td>${esc([...x.bytes].map(char).join(''))}</td><td>${t(SLOTS[x.slot.kind].tag)}</td></tr>`).join('')}</table>` : ''}
+      ${piece.length ? `<h3>${t(UI.piece)}</h3><table class="asm">${piece.join('')}</table>` : ''}
       <h3>${t(UI.memory)}</h3><table>${run.slots.map(slot => { const at = slot.addr - base, b = moment.stack.subarray(at, at + 4); return `<tr><th>${hex(slot.addr)}</th><td>${Array.from(b, (x, j) => moment.origin[at + j] ? `<mark>${hex(x, 2)}</mark>` : hex(x, 2)).join(' ')}</td><td>${t(SLOTS[slot.kind].tag)}</td></tr>`; }).join('')}</table>
       <h3>${t(UI.registers)}</h3><table class="regs"><tr><th>pc</th><td>${hex(moment.pc)}</td></tr>${[1, 2, 8, 10, 15, 17].map(reg).join('')}</table>`;
   },
@@ -56,10 +60,10 @@ const panels: Record<Lens, (l: Look, t: (x: Text) => string) => string> = {
   },
   coder({ run, moment, step }, t) {
     const pc = moment.pc, at = where(run, pc), b = build(run.setup), stackBase = run.stackTop - 0x1000;
-    // Inside a system call the C view stays on the line of door.c that asked for it.
+    // Inside a system call the C view stays on the line of the program that asked for it.
     let current = 0;
-    for (let i = step, w = at; i >= 0 && !current; w = where(run, run.trace[--i * 4])) if (w?.file === 'door.c') current = w.line;
-    const rows = source.map((line, i) => `<div class="${current === i + 1 ? 'now' : ''}"><i>${i + 1}</i>${esc(line) || ' '}</div>`).join('');
+    for (let i = step, w = at; i >= 0 && !current; w = where(run, run.trace[--i * 4])) if (w?.file === fileOf(run.setup.program)) current = w.line;
+    const rows = source(run.setup.program).map((line, i) => `<div class="${current === i + 1 ? 'now' : ''}"><i>${i + 1}</i>${esc(line) || ' '}</div>`).join('');
     const code = at ? { bytes: b.text, from: run.base } : pc >= stackBase && pc + 4 <= run.stackTop ? { bytes: moment.stack, from: stackBase } : null;
     let asm = `<p class="small">0x${hex(pc)}: ${t(UI.nowhere)}</p>`;
     if (code) {

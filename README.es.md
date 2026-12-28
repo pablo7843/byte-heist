@@ -14,12 +14,24 @@ Un portero apunta los nombres de las visitas sin contar las letras. La torre es 
 
 | Bando | Qué haces |
 | --- | --- |
-| **Ataque** (4 misiones) | Escribir la carta que abre la caja: cambiar una variable vecina, secuestrar la dirección de retorno, inyectar código |
-| **Defensa** (3) | Gastar pocas monedas en un canario, memoria no ejecutable (NX), direcciones aleatorias (ASLR) o en arreglar el fallo, sin perder clientes |
-| **Análisis** (2) | Rebobinar una grabación, encontrar el instante exacto en que se torció y distinguir una caída de un ataque |
-| **Código** (1) | Tres arreglos que compilan. Solo uno aguanta |
+| **Ataque** (8 misiones) | Escribir la carta que abre la caja: cambiar una variable vecina, secuestrar la dirección de retorno, inyectar código, filtrar el canario, filtrar una dirección, encadenar trozos del programa (ROP) |
+| **Defensa** (4) | Gastar pocas monedas en un canario, memoria no ejecutable (NX), direcciones aleatorias (ASLR) o en arreglar el fallo, sin perder clientes |
+| **Análisis** (3) | Rebobinar una grabación, encontrar el instante exacto en que se torció y distinguir una caída de un ataque |
+| **Código** (2) | Tres arreglos que compilan. Solo uno aguanta |
 
 También hay un laboratorio sin reglas.
+
+## Saltarse todas las defensas a la vez
+
+![El gran golpe: canario, NX y ASLR encendidos, y la caja abierta](docs/heist.jpg)
+
+Un segundo portero repite tu nombre en voz alta y nunca cierra el texto con un cero. Si el nombre llena el hueco, sigue leyendo lo que hay detrás:
+
+1. 17 letras tapan el primer cero del canario, y lee en voz alta el canario.
+2. 24 letras llegan hasta la dirección de retorno, y también la lee. Con una sola dirección real se calculan todas las demás.
+3. La última carta deja el canario como estaba, salta al final de `turn_key()` y, desde ahí, a la caja. No se inyecta código.
+
+El canario, NX y ASLR siguen encendidos y hacen su trabajo. Las direcciones del atacante se calculan solo con los bytes que ha dicho el programa, y cambian cada noche.
 
 ## Cuatro puntos de vista
 
@@ -28,7 +40,7 @@ El mismo instante se puede ver como un **juego**, como un **atacante** (desplaza
 ## Qué es real y qué no
 
 - Real: instrucciones RV32IM, la pila y el protector de pila tal como los genera Clang, permisos por página y código independiente de la posición que ASLR mueve de sitio.
-- Simplificado: un solo proceso, páginas de 4 KB para todo, cuatro llamadas al sistema propias y sin libc. ASLR es más débil que en un sistema real. Un RISC-V de 32 bits se lee mejor que x86-64, pero allí cambian los desplazamientos y las instrucciones.
+- Simplificado: un solo proceso, páginas de 4 KB para todo, cuatro llamadas al sistema propias y sin libc. ASLR es más débil que en un sistema real. Las noches con un salto de línea dentro de un secreto se vuelven a sortear y, con el portero que habla, también las que llevan un cero en medio: un ataque real tendría que reintentarlo alguna vez. Un RISC-V de 32 bits se lee mejor que x86-64, pero allí cambian los desplazamientos y las instrucciones.
 - Seguir los bytes rojos es una aproximación: los desplazamientos de bits y las comparaciones marcan todo el resultado, y no se siguen las decisiones tomadas a causa de la entrada.
 
 Todo ocurre dentro de la página. No hay servidor ni se envía nada a ninguna parte.
@@ -61,10 +73,10 @@ cd core && cargo test    # el procesador
 
 | | |
 | --- | --- |
-| `programs/` | El programa vulnerable en C y sus 16 versiones |
+| `programs/` | Los dos programas vulnerables en C y sus 32 versiones |
 | `core/` | El procesador, en Rust compilado a WebAssembly (sin dependencias) |
 | `src/machine.ts` | Ejecuta un programa y encuentra los momentos que importan |
-| `src/missions.ts` | Las diez misiones |
+| `src/missions.ts` | Las diecisiete misiones |
 | `src/scene.ts` | La torre, en un canvas |
 | `src/lenses.ts` | Los cuatro puntos de vista |
 
@@ -73,7 +85,7 @@ Volver atrás en el tiempo es ejecutar otra vez desde el principio: la máquina 
 ## Hoja de ruta
 
 1. ~~Desbordamiento de pila, tres defensas y cuatro puntos de vista~~
-2. Saltarse las defensas: filtrar una dirección y encadenar trozos del programa (ROP)
+2. ~~Saltarse las defensas: filtrar una dirección y encadenar trozos del programa (ROP)~~
 3. Heap: usar memoria que ya se había liberado
 4. Una réplica en pequeño de una vulnerabilidad real y conocida
 

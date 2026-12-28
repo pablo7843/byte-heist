@@ -15,7 +15,14 @@ void print(const char *s) { while (*s) sys(64, *s++); }
 unsigned __stack_chk_guard __attribute__((section(".data"))) = 0xC0DEC0DE;
 void __stack_chk_fail(void) { sys(1001, 0); }
 
+#ifdef KEY
+// This vault has a lock of its own. Nothing in the program calls either function.
+static volatile int unlocked __attribute__((section(".data"))) = 0;
+__attribute__((used)) void turn_key(void) { unlocked = 1; }
+__attribute__((used)) void open_vault(void) { if (unlocked) sys(1000, 0); }
+#else
 __attribute__((used)) void open_vault(void) { sys(1000, 0); }
+#endif
 
 int main(void);
 __attribute__((naked, section(".start"))) void _start(void) {

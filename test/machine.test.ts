@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { disasm } from '../src/disasm.ts';
-import { build, consumed, encode, load, output, run, seek, where, type Setup } from '../src/machine.ts';
-import { NONE } from '../src/missions.ts';
+import { answer, build, consumed, encode, letterAt, load, output, run, seek, turns, where, type Setup } from '../src/machine.ts';
+import { HEIST, NONE } from '../src/missions.ts';
 
 await load(readFileSync(new URL('../src/core.wasm', import.meta.url)));
 const go = (s: Partial<Setup>) => run({ ...NONE, program: 'door', input: '', ...s });
@@ -71,8 +71,9 @@ test('every step can be revisited and the red bytes are where they should be', (
 });
 
 test('the letter is encoded byte by byte', () => {
-  const at = { vault: 0x10258, buffer: 0x7fffef80 };
+  const at = { vault: 0x10258, buffer: 0x7fffef80, key: 0x10280, canary: 0x44332200 };
   assert.deepEqual([...encode('A\\x00{vault}ñ{buffer}', at)], [65, 0, 0x58, 2, 1, 0, 0xc3, 0xb1, 0x80, 0xef, 0xff, 0x7f]);
+  assert.deepEqual([...encode('{canary}{key}', at)], [0, 0x22, 0x33, 0x44, 0x80, 2, 1, 0]);
   assert.equal(encode('{code}', at).length, 8);
   assert.equal(encode('{nope}\\xg', at).length, 9);
   assert.equal(encode(A(999), at).length, 160);
@@ -80,7 +81,7 @@ test('the letter is encoded byte by byte', () => {
 
 test('all the compiled code can be shown as assembly', () => {
   for (const canary of [false, true]) {
-    const b = build({ program: 'vip', canary, patch: 0 }), view = new DataView(b.text.buffer);
+    const b = build({ program: canary ? 'safe' : 'vip', canary, patch: 0 }), view = new DataView(b.text.buffer);
     for (let i = 0; i < b.text.length; i += 4) assert.notEqual(disasm(view.getInt32(i, true), i), '???', `at ${i}`);
   }
   assert.equal(disasm(0x3e800893, 0), 'li a7, 1000');
@@ -94,4 +95,51 @@ test('every step inside the program has a source line', () => {
   for (let i = 0; i < r.steps; i++) assert.ok(where(r, r.trace[i * 4])!.line > 0);
   assert.equal(where(r, r.symbols.greet + r.base)!.fn, 'greet');
   assert.equal(where(r, 0x41414141), null);
+});
+
+const ALL = { canary: true, nx: true, aslr: true };
+
+test('the doorman who talks serves ordinary customers in every version and on any night', () => {
+  for (const program of ['echo', 'safe'] as const) for (const patch of [0, 1, 2, 3] as const) for (const bits of [0, 1, 2, 3, 4, 5, 6, 7]) for (const seed of [1, 2, 3]) {
+    const r = go({ program, patch, seed, canary: !!(bits & 1), nx: !!(bits & 2), aslr: !!(bits & 4), input: 'ANNA\nANA\n\n' });
+    assert.equal(r.outcome, 'exit');
+    assert.equal(output(r, r.steps), 'Did you say ANNA? Did you say ANAA? Welcome! Next!'.replace('ANAA', patch % 2 ? 'ANA' : 'ANAA'));
+    assert.ok(r.said.every(c => !c.secret));
+  }
+});
+
+test('the recording waits for the next letter and earlier turns do not change', () => {
+  const first = go({ program: 'safe', ...ALL, input: `${A(17)}\n` }), later = go({ program: 'safe', ...ALL, input: HEIST });
+  assert.equal(first.outcome, 'waiting');
+  assert.equal(go({ program: 'echo' }).outcome, 'waiting');
+  assert.deepEqual(later.trace.slice(0, first.steps * 4), first.trace.slice());
+  assert.equal(turns(later).length, 4);
+  assert.equal(letterAt(later, turns(later)[1] - 1).length, 17);
+  assert.equal(answer(first, first.steps).filter(c => c.secret).length, 3);
+});
+
+test('an attacker knows only what was said aloud, and it is true', () => {
+  const at = (input: string) => go({ program: 'safe', ...ALL, input });
+  const blind = at('ANA\n').known, canary = at(`${A(17)}\n`), all = at(`${A(17)}\n${A(24)}\n`);
+  assert.deepEqual(blind.sure, { canary: false, code: false, stack: false });
+  assert.deepEqual(canary.known.sure, { canary: true, code: false, stack: false });
+  assert.equal(canary.known.canary, canary.guard);
+  assert.deepEqual(all.known.sure, { canary: true, code: true, stack: true });
+  assert.equal(all.known.vault, all.base + all.symbols.open_vault);
+  assert.equal(all.known.buffer, all.buffer);
+  assert.notEqual(blind.vault, all.known.vault);
+  assert.deepEqual(all.knownAt(0).sure, blind.sure);
+  // The canary's zero does its job: sixteen letters get nothing out.
+  assert.ok(at(`${A(16)}\n`).said.every(c => !c.secret));
+});
+
+test('the chain needs every link, and works on any night', () => {
+  for (let seed = 1; seed <= 100; seed++) assert.equal(go({ program: 'safe', ...ALL, seed, input: HEIST }).outcome, 'vault', `seed ${seed}`);
+  assert.equal(go({ program: 'safe', ...ALL, input: HEIST.replace(`${A(24)}\n`, '') }).outcome, 'badjump');
+  assert.equal(go({ program: 'safe', ...ALL, input: HEIST.replace(`${A(17)}\n`, '') }).outcome, 'alarm');
+  assert.notEqual(go({ program: 'safe', input: `${A(20)}{vault}\n\n` }).outcome, 'vault');
+  assert.equal(go({ program: 'safe', ...ALL, patch: 1, input: HEIST }).outcome, 'exit');
+  assert.deepEqual(go({ program: 'safe', ...ALL, input: HEIST }).events.map(e => e.secret ? `${e.kind} ${e.secret}` : e.kind).filter(k => k !== 'write'), [
+    'start', 'enter', 'overflow', 'canary', 'echo', 'leak canary', 'ask', 'overflow', 'canary', 'saved', 'echo', 'leak saved', 'leak return',
+    'ask', 'overflow', 'forged', 'saved', 'return', 'echo', 'ask', 'greet', 'hijack', 'key', 'chain', 'vault']);
 });

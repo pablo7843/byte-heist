@@ -1,8 +1,8 @@
 import './style.css';
 import wasmUrl from './core.wasm?url';
-import { encode, hex, load, MAX_INPUT, output, consumed, run, seek, type Event, type Moment, type Patch, type Run, type Setup } from './machine.ts';
-import { cost, fine, marked, MISSIONS, NONE, PATCHES, PRICE, solved, visit, type Mission, type Piece, type Role, type Shield, type Text, type Visitor } from './missions.ts';
-import { lensPanel, report } from './lenses.ts';
+import { answer, consumed, encode, hex, load, MAX_INPUT, MAX_LETTERS, output, run, seek, talks, turns, type Event, type Moment, type Patch, type Run, type Said, type Setup } from './machine.ts';
+import { cost, fine, marked, MISSIONS, NONE, patchesFor, PRICE, solved, visit, type Mission, type Piece, type Role, type Shield, type Text, type Visitor } from './missions.ts';
+import { fill, lensPanel, report } from './lenses.ts';
 import { floorAt, H, Scene, W } from './scene.ts';
 import { PAL, S } from './sprites.ts';
 import { LENSES, ROLES, SHIELDS, SLOTS, UI, VOICE, ZERO, type Lens } from './texts.ts';
@@ -23,6 +23,8 @@ interface Night { visitor: Visitor; run: Run }
 interface State {
   mission: Mission | null; lens: Lens; run: Run; moment: Moment; step: number; playing: boolean; selected: number; foe: boolean;
   input: string; setup: Setup; nights: Night[]; watching: number; question: number; note: string; hints: number; verdict: '' | 'won' | 'lost'; told: '' | 'won' | 'lost'; sent: boolean; seed: number;
+  /** Letters already delivered in this conversation, and how many of their answers have been heard. */
+  talk: string[]; heard: number;
 }
 let s: State | null = null;
 /** The front page plays a real robbery in a loop. */
@@ -50,8 +52,8 @@ function home() {
 function open(mission: Mission | null) {
   demo = null;
   const setup: Setup = { ...NONE, ...(mission?.role === 'attacker' ? mission.defences : {}), ...(mission?.role === 'analyst' ? mission.setup : { input: '' }), program: mission?.program ?? 'door' };
-  s = { mission, lens: mission ? ROLES[mission.role].lens : 'story', setup, input: '', nights: [], watching: -1, question: 0, note: '', hints: 0, verdict: '', told: '', sent: false, seed: 1 + Math.floor(Math.random() * 1e9), selected: -1, foe: true, playing: false, step: 0, run: null!, moment: null! };
-  if (mission?.role === 'coder') s.setup.patch = PATCHES[0].patch;
+  s = { mission, lens: mission ? ROLES[mission.role].lens : 'story', setup, input: '', nights: [], watching: -1, question: 0, note: '', hints: 0, verdict: '', told: '', sent: false, talk: [], heard: 0, seed: 1 + Math.floor(Math.random() * 1e9), selected: -1, foe: true, playing: false, step: 0, run: null!, moment: null! };
+  if (mission?.role === 'coder') s.setup.patch = patchesFor(mission.program)[0].patch;
   app.innerHTML = `${top(`<a class="btn" href="#">${T(UI.missions)}</a>`)}<main class="play"><section id="side" class="panel"></section>
     <section id="stage"><canvas role="img" aria-label="${T(UI.tower)}"></canvas><p id="voice"></p>
       <div id="time"><input type="range" min="0" aria-label="${T(UI.time)}"><div class="marks" aria-hidden="true"></div><div class="keys">
@@ -68,14 +70,14 @@ function open(mission: Mission | null) {
 const $ = <E extends HTMLElement>(q: string) => app.querySelector<E>(q)!;
 
 /** Loads a run and leaves it where the letter starts being read. */
-function show(setup: Setup, foe: boolean, play = false) {
+function show(setup: Setup, foe: boolean, play = false, turn = 0) {
   const r = s!.run = run(setup);
   Object.assign(s!, { foe, playing: play, selected: -1 });
   $<HTMLInputElement>('#time input').max = String(r.steps);
   $('#time .marks').innerHTML = r.events.filter(e => e.kind !== 'write').map(e => `<i class="${tone(e)}" style="left:${e.step / r.steps * 100}%"></i>`).join('');
-  go(r.events[1].step);
+  go(turns(r)[turn] ?? r.events[1].step);
 }
-const tone = (e: Event) => 'start enter greet exit'.includes(e.kind) ? 'calm' : ['alarm', 'noexec'].includes(e.kind) ? 'guarded' : 'bad';
+const tone = (e: Event) => ['start', 'enter', 'greet', 'exit', 'ask', 'waiting', 'echo'].includes(e.kind) ? 'calm' : ['alarm', 'noexec'].includes(e.kind) ? 'guarded' : 'bad';
 const now = () => s!.run.events.findLast(e => e.step <= s!.step)!;
 
 let wait = 0;
@@ -93,34 +95,51 @@ function moment() {
   const line = e.kind === 'overflow' && !e.byte ? ZERO[lens] : VOICE[e.kind][lens];
   const voice = $('#voice');
   voice.className = tone(e); voice.setAttribute('aria-live', s!.playing && e.kind === 'write' ? 'off' : 'polite');
-  voice.innerHTML = `${icon(LENSES[lens].sprite, 2, PAL.c)}<span>${T(line).replace('{n}', String(e.byte ?? '')).replace('{a}', `<code>0x${hex(e.addr ?? 0)}</code>`)}</span>`;
+  voice.innerHTML = `${icon(LENSES[lens].sprite, 2, PAL.c)}<span>${fill(T(line), e, lang).replace('{a}', `<code>0x${hex(e.addr ?? 0)}</code>`)}</span>`;
   $<HTMLInputElement>('#time input').value = String(step);
   $('#time output').textContent = `${T(UI.instruction)} ${step} ${T(UI.of)} ${r.steps}`;
   const play = $('[data-do=play]'); play.textContent = s!.playing ? '❚❚' : '▶'; play.setAttribute('aria-label', T(s!.playing ? UI.pause : UI.play)); play.title = T(s!.playing ? UI.pause : UI.play);
   const slot = r.slots[s!.selected], said = output(r, step);
-  $('#pick').innerHTML = slot ? `<b>${T(SLOTS[slot.kind].tag)}</b> ${T(SLOTS[slot.kind].what)}` : said ? `<b>${T(UI.said)}:</b> <q>${esc(said)}</q>` : T(UI.pickFloor);
+  $('#pick').innerHTML = slot ? `<b>${T(SLOTS[slot.kind].tag)}</b> ${T(SLOTS[slot.kind].what)}` : said ? `<b>${T(UI.said)}:</b> <q>${talks(r.setup.program) ? aloud(answer(r, step)) : esc(said)}</q>` : T(UI.pickFloor);
   app.querySelectorAll('[data-lens]').forEach(b => b.setAttribute('aria-selected', String((b as HTMLElement).dataset.lens === lens)));
   const view = $('#view'); view.dataset.kind = lens;
   view.innerHTML = lensPanel(lens, { run: r, step, moment: s!.moment, lang, selected: s!.selected });
   const line2 = view.querySelector<HTMLElement>('.source .now'); if (line2) { const box = line2.parentElement!; box.scrollTop = line2.offsetTop - box.offsetTop - box.clientHeight / 2; }
 }
+/** What he said, with the bytes that slipped out in yellow. */
+const aloud = (said: Said[]) => {
+  let html = '', plain: number[] = [];
+  const flush = () => { html += esc(new TextDecoder().decode(Uint8Array.from(plain)).replace(/[\p{Cc}\ufffd]/gu, '·')); plain = []; };
+  for (const c of said) if (c.secret) { flush(); html += `<mark class="secret">${hex(c.byte, 2)}</mark>`; } else plain.push(c.byte);
+  flush();
+  return html;
+};
 function pick(i: number) { s!.selected = i === s!.selected ? -1 : i; moment(); }
 
 function win() { s!.verdict = 'won'; if (s!.mission) { done.add(s!.mission.id); store.set('done', [...done].join(',')); } }
 /** The end of a recording: an attack is judged here; nights and fixes were already judged. */
 function finish() {
-  const m = s!.mission;
-  if (m?.role !== 'attacker' || !s!.sent || s!.verdict === 'won') return;
+  const m = s!.mission, waiting = s!.run.outcome === 'waiting';
+  if (s!.sent && s!.heard < s!.talk.length) { s!.heard = s!.talk.length; if (waiting || !m) return side(); }
+  if (waiting || m?.role !== 'attacker' || !s!.sent || s!.verdict === 'won') return;
   if (solved(m, s!.run)) win(); else { s!.verdict = 'lost'; s!.note = s!.run.outcome === 'vault' ? T(UI.otherWay) : T(UI.tryAgain); }
   side();
 }
 
 // ── Left panel ─────────────────────────────────────────────────────────────
-const PIECES: Record<Piece, Text> = { vault: ['Caja', 'Vault'], buffer: ['Mi nombre', 'My name'], code: ['Órdenes', 'Orders'] };
-const letter = (pieces: Piece[]) => `<form data-form="letter"><label for="letter">${T(UI.letter)}</label><input id="letter" value="${esc(s!.input)}" maxlength="400" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="size">
-  <div class="row"><button type="button" data-add="AAAA">+ ${T(UI.filler)}</button>${pieces.map(p => `<button type="button" class="piece" data-add="{${p}}">+ ${T(PIECES[p])}</button>`).join('')}<button type="button" data-do="clear">${T(UI.clear)}</button></div>
-  <p class="small"><b id="size">${size()}</b>. ${T(UI.raw)}</p><button class="main">${T(UI.send)}</button></form>`;
-const size = () => { const n = encode(s!.input, { vault: 0, buffer: 0 }).length; return `${n}${n >= MAX_INPUT ? ' (max.)' : ''} ${T(UI.bytes)}`; };
+const PIECES: Record<Piece, Text> = { vault: ['Caja', 'Vault'], buffer: ['Mi nombre', 'My name'], code: ['Órdenes', 'Orders'], key: ['Llave', 'Key'], canary: ['Canario', 'Canary'] };
+/** A conversation is over when the program has ended or the doorman has read all the letters he accepts. */
+const over = () => s!.talk.length >= MAX_LETTERS || s!.talk.length > 0 && s!.run.outcome !== 'waiting';
+const ready = (p: Piece) => p !== 'canary' || (!over() && s!.run.knownAt(turns(s!.run)[s!.heard] ?? 0).sure.canary);
+function conversation() {
+  if (!s!.talk.length) return '';
+  const from = turns(s!.run), said = (i: number) => aloud(s!.run.said.filter(c => c.step > from[i] && c.step <= (from[i + 1] ?? Infinity)));
+  return `<h3>${T(UI.talk)}</h3><p class="small"><i class="key"></i>${T(UI.secretKey)}</p><ol class="talk">${s!.talk.map((text, i) => `<li><span class="mine">${esc(text) || `<em>${T(UI.empty)}</em>`}</span>${text ? `<button type="button" data-reuse="${i}">${T(UI.reuse)}</button>` : ''}<q>${i < s!.heard ? said(i) || T(UI.nothing) : T(UI.hears)}</q></li>`).join('')}</ol>`;
+}
+const letter = (pieces: Piece[], chat = talks(s!.setup.program)) => `${chat ? conversation() : ''}<form data-form="letter"><label for="letter">${T(UI.letter)}${chat ? ` (${over() ? 1 : s!.talk.length + 1} ${T(UI.of)} ${MAX_LETTERS})` : ''}</label><input id="letter" value="${esc(s!.input)}" maxlength="400" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="size">
+  <div class="row"><button type="button" data-add="AAAA">+ ${T(UI.filler)}</button>${pieces.map(p => `<button type="button" class="piece" data-add="{${p}}"${ready(p) ? '' : ` disabled title="${T(UI.unknown)}"`}>+ ${T(PIECES[p])}</button>`).join('')}<button type="button" data-do="clear">${T(UI.clear)}</button></div>
+  <p class="small"><b id="size">${size()}</b>. ${T(UI.raw)}</p>${chat && over() ? `<p class="small">${T(UI.nightOver)}</p>` : ''}<div class="row"><button class="main">${T(UI.send)}</button>${chat && s!.talk.length ? `${over() ? '' : `<button type="button" data-do="agree">${T(UI.agree)}</button>`}<button type="button" data-do="newNight">${T(UI.newNight)}</button>` : ''}</div></form>`;
+const size = () => { const n = encode(s!.input, { vault: 0, buffer: 0, key: 0, canary: 0 }).length; return `${n}${n >= MAX_INPUT ? ' (max.)' : ''} ${T(UI.bytes)}`; };
 
 function shields(locked: Partial<Record<Shield, Text>> = {}, priced = false) {
   return `<div class="shields">${(Object.keys(SHIELDS) as Shield[]).map(k => {
@@ -128,18 +147,18 @@ function shields(locked: Partial<Record<Shield, Text>> = {}, priced = false) {
     return `<button type="button" data-shield="${k}" aria-pressed="${on}"${locked[k] ? ' disabled' : ''}>${icon(SHIELDS[k].sprite, 2, PAL.a)}<span><b>${T(SHIELDS[k].name)}</b> <small>${SHIELDS[k].real}</small><br>${T(locked[k] ?? SHIELDS[k].what)}</span>${priced ? `<em>${PRICE[k]}</em>` : ''}</button>`;
   }).join('')}</div>`;
 }
-const patches = () => `<div class="shields">${PATCHES.map(p => `<button type="button" data-patch="${p.patch}" aria-pressed="${s!.setup.patch === p.patch}"><span><b>${T(p.name)}</b><pre>${esc(p.code)}</pre></span></button>`).join('')}</div>`;
+const patches = () => `<div class="shields">${patchesFor(s!.setup.program).map(p => `<button type="button" data-patch="${p.patch}" aria-pressed="${s!.setup.patch === p.patch}"><span><b>${T(p.name)}</b><pre>${esc(p.code)}</pre></span></button>`).join('')}</div>`;
 
 function visitors(list: Visitor[]) {
   return `<h3>${T(UI.tonight)}</h3><ul class="visitors">${list.map((v, i) => {
     const night = s!.nights[i], ok = night && fine(v, night.run);
-    const what = !night ? UI.waiting : v.foe ? (!ok ? UI.robbed : night.run.outcome === 'exit' ? UI.harmless : UI.stopped) : ok ? UI.served : night.run.outcome === 'vault' ? UI.accident : UI.crashed;
-    return `<li class="${night ? ok ? 'good' : 'bad' : ''}">${icon(v.foe ? 'run1' : 'guest', 2)}<span><b>${T(v.name)}</b> <small>${T(v.foe ? UI.thief : UI.customer)}${v.leaked ? `, ${T(UI.informed)}` : ''}</small><br>${T(what)}</span>${night ? `<button type="button" data-watch="${i}" aria-pressed="${s!.watching === i}">${T(UI.watch)}</button>` : ''}</li>`;
+    const what = !night ? UI.waiting : v.foe ? (!ok ? night.run.outcome === 'vault' ? UI.robbed : UI.spied : night.run.outcome === 'exit' ? UI.harmless : UI.stopped) : ok ? UI.served : night.run.outcome === 'vault' ? UI.accident : UI.crashed;
+    return `<li class="${night ? ok ? 'good' : 'bad' : ''}">${icon(v.foe ? 'run1' : 'guest', 2)}<span><b>${T(v.name)}</b> <small>${T(v.spy ? UI.spy : v.foe ? UI.thief : UI.customer)}${v.leaked ? `, ${T(UI.informed)}` : ''}</small><br>${T(what)}</span>${night ? `<button type="button" data-watch="${i}" aria-pressed="${s!.watching === i}">${T(UI.watch)}</button>` : ''}</li>`;
   }).join('')}</ul>`;
 }
 
 function controls(m: Mission | null): string {
-  if (!m) return `<fieldset><legend>${T(UI.program)}</legend><div class="row">${(['door', 'vip'] as const).map(p => `<button type="button" data-program="${p}" aria-pressed="${s!.setup.program === p}">${T(p === 'door' ? UI.doorProg : UI.vipProg)}</button>`).join('')}</div></fieldset><h3>${T(UI.defences)}</h3>${shields()}<label class="check"><input type="checkbox" data-leak${s!.setup.leaked ? ' checked' : ''}> ${T(UI.leaked)}</label>${letter(['vault', 'buffer', 'code'])}`;
+  if (!m) return `<fieldset><legend>${T(UI.program)}</legend><div class="row">${(['door', 'vip', 'echo', 'safe'] as const).map(p => `<button type="button" data-program="${p}" aria-pressed="${s!.setup.program === p}">${T({ door: UI.doorProg, vip: UI.vipProg, echo: UI.chatProg, safe: UI.safeProg }[p])}</button>`).join('')}</div></fieldset><h3>${T(UI.defences)}</h3>${shields()}<label class="check"><input type="checkbox" data-leak${s!.setup.leaked ? ' checked' : ''}> ${T(UI.leaked)}</label>${letter(['vault', 'buffer', 'code', ...(s!.setup.program === 'safe' ? ['key'] as const : []), ...(talks(s!.setup.program) && s!.setup.canary ? ['canary'] as const : [])])}`;
   if (m.role === 'attacker') return letter(m.pieces);
   if (m.role === 'guard') {
     const left = m.coins - cost(s!.setup);
@@ -156,7 +175,9 @@ function side() {
   const m = s!.mission, next = MISSIONS[MISSIONS.indexOf(m!) + 1], won = s!.verdict === 'won';
   const verdict = s!.verdict ? `<div class="verdict ${s!.verdict}" tabindex="-1"><h3>${T(won ? UI.won : UI.lost)}</h3><p>${won && m ? T(m.lesson) : s!.note}</p>${won ? `<p class="row">${next ? `<a class="btn main" href="#${next.id}">${T(UI.next)}</a>` : `<a class="btn main" href="#${LAB}">${T(UI.lab)}</a>`}</p>` : ''}</div>` : s!.note ? `<p class="note" role="status">${s!.note}</p>` : '';
   const hints = m ? `<div class="hints">${m.hints.slice(0, s!.hints).map(h => `<p>${T(h)}</p>`).join('')}${s!.hints < m.hints.length && !won ? `<button type="button" data-do="hint">${T(UI.hint)}</button>` : ''}</div>` : '';
+  const typing = document.activeElement?.id === 'letter' ? $<HTMLInputElement>('#letter').selectionStart : null;
   $('#side').innerHTML = `<h1>${T(m ? m.title : UI.lab)}</h1><p>${T(m ? m.brief : UI.labBrief)}</p>${verdict}${controls(m)}${hints}`;
+  if (typing !== null && !s!.verdict) { const f = app.querySelector<HTMLInputElement>('#letter'); f?.focus({ preventScroll: true }); f?.setSelectionRange(typing, typing); }
   // On a phone the panels are stacked: bring the result into view, but only when it is news.
   if (s!.verdict && s!.verdict !== s!.told) { const v = $('.verdict'); v.focus({ preventScroll: true }); if (innerWidth < 900) v.scrollIntoView({ block: 'center' }); }
   s!.told = s!.verdict;
@@ -178,6 +199,8 @@ const actions: Record<string, () => void> = {
   stepBack() { s!.playing = false; go(s!.step - 1); }, stepFwd() { s!.playing = false; go(s!.step + 1); },
   play() { const again = s!.step >= s!.run.steps; s!.playing = !s!.playing; if (again) go(s!.run.events[1].step); else moment(); },
   clear() { s!.input = ''; const f = $<HTMLInputElement>('#letter'); f.value = ''; $('#size').textContent = size(); f.focus(); },
+  agree: () => deliver(''),
+  newNight() { fresh(); startNight(); side(); show({ ...s!.setup, input: '', seed: s!.seed }, true); $('#letter').focus(); },
   hint() { s!.hints++; side(); },
   night() {
     const m = s!.mission; if (m?.role !== 'guard' && m?.role !== 'coder') return;
@@ -197,6 +220,17 @@ const actions: Record<string, () => void> = {
     try { await navigator.clipboard.writeText(report(s!.run, lang)); button.textContent = T(UI.copied); } catch { button.textContent = T(UI.copyFail); }
   },
 };
+const startNight = () => Object.assign(s!, { seed: s!.seed + 1, talk: [], heard: 0, sent: false });
+/** One letter: the whole program, or one turn of the conversation. The night stays the same until it ends. */
+function deliver(text: string) {
+  if (!s) return;
+  const chat = talks(s.setup.program);
+  if (!chat || over()) startNight();
+  fresh(); s.sent = true;
+  if (chat) { s.talk.push(text); s.input = ''; }
+  show({ ...s.setup, input: chat ? s.talk.map(l => `${l}\n`).join('') : text, seed: s.seed }, true, true, s.talk.length - 1);
+  side(); toStage();
+}
 const toStage = () => { if (innerWidth < 900) $('#stage').scrollIntoView({ behavior: still.matches ? 'auto' : 'smooth' }); };
 function advance() {
   const m = s!.mission; if (m?.role !== 'analyst') return;
@@ -212,6 +246,7 @@ app.addEventListener('click', e => {
   if (d.lens) { s.lens = d.lens as Lens; return moment(); }
   if (d.slot) return pick(+d.slot);
   if (d.watch) { watch(+d.watch, true); return toStage(); }
+  if (d.reuse) { s.input = s.talk[+d.reuse]; const f = $<HTMLInputElement>('#letter'); f.value = s.input; $('#size').textContent = size(); return f.focus(); }
   if (d.add) {
     const f = $<HTMLInputElement>('#letter'); f.setRangeText(d.add, f.selectionStart ?? f.value.length, f.selectionEnd ?? f.value.length, 'end');
     s.input = f.value; $('#size').textContent = size(); return f.focus();
@@ -221,6 +256,7 @@ app.addEventListener('click', e => {
     if (+d.answer === m.questions[s.question].answer) advance(); else { s.note = T(UI.wrong); side(); }
     return;
   }
+  Object.assign(s, { talk: [], heard: 0, sent: false });
   const before = s.setup, refocus = (q: string) => { side(); $(q)?.focus(); };
   if (d.patch) { fresh(); s.setup = { ...before, patch: +d.patch as Patch }; refocus(`[data-patch="${d.patch}"]`); }
   else if (d.program) { s.setup = { ...before, program: d.program as Setup['program'] }; refocus(`[data-program="${d.program}"]`); }
@@ -234,10 +270,7 @@ app.addEventListener('click', e => {
 });
 app.addEventListener('input', e => { const f = e.target as HTMLInputElement; if (!s) return; if (f.id === 'letter') { s.input = f.value; $('#size').textContent = size(); } else if (f.matches('[data-leak]')) s.setup = { ...s.setup, leaked: f.checked }; });
 app.addEventListener('submit', e => {
-  e.preventDefault(); if (!s) return;
-  fresh(); s.sent = true; s.seed++; side();
-  show({ ...s.setup, input: s.input, seed: s.seed }, true, true);
-  toStage();
+  e.preventDefault(); if (s) deliver(s.input);
 });
 
 let last = 0;
