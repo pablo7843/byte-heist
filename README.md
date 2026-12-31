@@ -114,3 +114,7 @@ Going back in time is running again from the start: the machine is deterministic
 4. ~~A small replica of a real, known vulnerability (Heartbleed)~~
 
 MIT licence. The `PC Sec Head` font is under the [SIL Open Font License](src/fonts/pcsec-head-OFL.txt).
+
+## Author
+
+Made by **Pablo Climent**, full-stack developer specialised in cybersecurity. More projects in [my portfolio](https://pcliment.is-a.dev/en/) · [LinkedIn](https://www.linkedin.com/in/pabloclimentsanfelix) · [GitHub](https://github.com/pablo7843)

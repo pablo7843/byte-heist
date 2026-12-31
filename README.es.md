@@ -114,3 +114,7 @@ Volver atrás en el tiempo es ejecutar otra vez desde el principio: la máquina 
 4. ~~Una réplica en pequeño de una vulnerabilidad real y conocida (Heartbleed)~~
 
 Licencia MIT. La fuente `PC Sec Head` usa la [SIL Open Font License](src/fonts/pcsec-head-OFL.txt).
+
+## Autor
+
+Hecho por **Pablo Climent**, desarrollador full-stack especializado en ciberseguridad. Más proyectos en [mi portfolio](https://pcliment.is-a.dev/es/) · [LinkedIn](https://www.linkedin.com/in/pabloclimentsanfelix) · [GitHub](https://github.com/pablo7843)
